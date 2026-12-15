@@ -222,6 +222,107 @@ def test_apply_without_url_reports_the_missing_url(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
+def test_apply_creates_a_tracker_entry(tmp_path, monkeypatch):
+    """"Apply" records an applied tracker entry with a job summary."""
+
+    async def run():
+        app = JobHuntApp()
+        database = JobHuntDB(str(tmp_path / "jobs.db"))
+        _seed_jobs(database, 3)
+        app.database = database
+        monkeypatch.setattr(webbrowser, "open", lambda url: True)
+
+        async with app.run_test(size=(140, 40)) as pilot:
+            screen = await _open_jobs_screen(pilot, database)
+            table = screen.query_one("#jobs_table")
+            await pilot.click("#jobs_table", offset=(5, table.header_height + 1))
+            assert await _wait_until(
+                lambda: screen.query_one("#job_context_menu").display is True
+            )
+            await pilot.click("#apply_btn")
+            assert await _wait_until(
+                lambda: database.get_application("job-001") is not None
+            )
+            application = database.get_application("job-001")
+            assert application.status == "applied"
+            assert application.applied_date is not None
+            assert "Engineer 1" in application.notes
+            assert "Acme" in application.notes
+            assert "https://example.com/jobs/1" in application.notes
+
+    asyncio.run(run())
+
+
+def test_apply_twice_overwrites_the_tracker_entry(tmp_path, monkeypatch):
+    """A second Apply refreshes the existing tracker entry instead of duplicating it."""
+
+    async def run():
+        app = JobHuntApp()
+        database = JobHuntDB(str(tmp_path / "jobs.db"))
+        _seed_jobs(database, 3)
+        app.database = database
+        monkeypatch.setattr(webbrowser, "open", lambda url: True)
+
+        async with app.run_test(size=(140, 40)) as pilot:
+            screen = await _open_jobs_screen(pilot, database)
+            table = screen.query_one("#jobs_table")
+            await pilot.click("#jobs_table", offset=(5, table.header_height + 1))
+            assert await _wait_until(
+                lambda: screen.query_one("#job_context_menu").display is True
+            )
+            await pilot.click("#apply_btn")
+            assert await _wait_until(
+                lambda: database.get_application("job-001") is not None
+            )
+            first = database.get_application("job-001")
+
+            # Re-open the menu on the same row and apply again.
+            await pilot.click("#jobs_table", offset=(5, table.header_height + 1))
+            assert await _wait_until(
+                lambda: screen.query_one("#job_context_menu").display is True
+            )
+            await pilot.click("#apply_btn")
+            assert await _wait_until(
+                lambda: str(screen.query_one("#jobs_status").content).count("Tracker updated.") == 1
+                and database.get_application("job-001") is not None
+            )
+            second = database.get_application("job-001")
+            assert second.status == "applied"
+            assert second.notes == first.notes
+            # The upsert keeps a single row for the job.
+            assert database.count_applications() == 1
+
+    asyncio.run(run())
+
+
+def test_apply_without_url_still_creates_a_tracker_entry(tmp_path, monkeypatch):
+    """A job without a URL is still recorded in the tracker."""
+
+    async def run():
+        app = JobHuntApp()
+        database = JobHuntDB(str(tmp_path / "jobs.db"))
+        _seed_jobs(database, 3, url=None)
+        app.database = database
+        monkeypatch.setattr(webbrowser, "open", lambda url: True)
+
+        async with app.run_test(size=(140, 40)) as pilot:
+            screen = await _open_jobs_screen(pilot, database)
+            table = screen.query_one("#jobs_table")
+            await pilot.click("#jobs_table", offset=(5, table.header_height + 1))
+            assert await _wait_until(
+                lambda: screen.query_one("#job_context_menu").display is True
+            )
+            await pilot.click("#apply_btn")
+            assert await _wait_until(
+                lambda: database.get_application("job-001") is not None
+            )
+            application = database.get_application("job-001")
+            assert application.status == "applied"
+            assert application.notes == "Engineer 1 at Acme (Remote)"
+
+    asyncio.run(run())
+
+
 def test_escape_dismisses_the_context_menu(tmp_path):
     """Escape closes the context menu without running an action."""
 

@@ -10,6 +10,7 @@ import asyncio
 import logging
 import math
 import webbrowser
+from datetime import datetime
 from typing import List, Optional, Tuple
 
 from textual.containers import Container
@@ -17,7 +18,7 @@ from textual.events import Click
 from textual.widgets import Button, Input, Static
 
 from ...db import JobHuntDB
-from ...models import Job
+from ...models import Application, Job
 from ..components import (
     ActionButton,
     ButtonRow,
@@ -259,40 +260,97 @@ class JobsScreen(BaseScreen):
         self.app.switch_screen("chat")
 
     def _apply_to_job(self) -> None:
-        """Open the selected job's application URL in the default browser."""
+        """Record the selected job in the application tracker and open its URL.
+
+        The tracker entry is created (or refreshed) with status ``applied``
+        and a job summary in its notes; the job's application URL is then
+        opened in the default browser.
+        """
         job_entry = self._selected_job
         if job_entry is None:
             return
         self._close_job_menu()
-        if not job_entry.url:
-            self._set_status(f"No application URL for '{job_entry.title}'.")
-            return
+        has_url = bool(job_entry.url)
         self._run_worker(
-            self._async_open_url(job_entry.url, job_entry.title),
+            self._async_apply_to_job(job_entry, has_url),
             "apply",
-            loading_message="Opening the job page…",
+            loading_message="Recording application…",
         )
 
-    async def _async_open_url(self, url: str, title: str) -> None:
-        """Open a URL in the default browser off the event loop.
+    def _application_from_job(self, job_entry: Job) -> Application:
+        """Build the tracker entry for a job.
 
         Args:
-            url: The URL to open.
-            title: The job title, used for the status message.
+            job_entry: The job being applied to.
+
+        Returns:
+            An ``Application`` with status ``applied``, the current date,
+            and a notes summary of the job's title, company, location, and
+            URL.
         """
-        try:
-            opened = await asyncio.to_thread(webbrowser.open, url)
-        except Exception as error:
-            logger.warning("Could not open %s: %s", url, error)
+        location = job_entry.location or "N/A"
+        notes = (
+            f"{job_entry.title} at {job_entry.company} "
+            f"({location})"
+        )
+        if job_entry.url:
+            notes = f"{notes} — {job_entry.url}"
+        return Application(
+            job_id=job_entry.id,
+            status="applied",
+            applied_date=datetime.now(),
+            notes=notes,
+        )
+
+    async def _async_apply_to_job(self, job_entry: Job, has_url: bool) -> None:
+        """Save the tracker entry and open the job URL off the event loop.
+
+        Args:
+            job_entry: The job being applied to.
+            has_url: Whether the job has an application URL to open.
+        """
+        tracker_message = ""
+        if self.database is not None:
+            saved = await asyncio.to_thread(
+                self.database.save_application, self._application_from_job(job_entry)
+            )
+            if saved:
+                tracker_message = " Tracker updated."
+            else:
+                logger.warning("Could not save tracker entry for job %s", job_entry.id)
+                self.call_after_refresh(
+                    self._set_status,
+                    f"Could not record the application for '{job_entry.title}' in the tracker.",
+                )
+                return
+        else:
+            logger.warning("No database available; skipping tracker entry for job %s", job_entry.id)
+
+        if not has_url:
             self.call_after_refresh(
-                self._set_status, f"Could not open '{title}' in a browser: {error}"
+                self._set_status,
+                f"No application URL for '{job_entry.title}'.{tracker_message}",
+            )
+            return
+
+        try:
+            opened = await asyncio.to_thread(webbrowser.open, job_entry.url)
+        except Exception as error:
+            logger.warning("Could not open %s: %s", job_entry.url, error)
+            self.call_after_refresh(
+                self._set_status,
+                f"Could not open '{job_entry.title}' in a browser: {error}{tracker_message}",
             )
             return
         if opened:
-            self.call_after_refresh(self._set_status, f"Opened '{title}' in your browser.")
+            self.call_after_refresh(
+                self._set_status,
+                f"Opened '{job_entry.title}' in your browser.{tracker_message}",
+            )
         else:
             self.call_after_refresh(
-                self._set_status, f"Could not open '{title}' in a browser."
+                self._set_status,
+                f"Could not open '{job_entry.title}' in a browser.{tracker_message}",
             )
 
     def _set_status(self, message: str) -> None:
