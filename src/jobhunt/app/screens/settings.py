@@ -26,7 +26,11 @@ from ...config.user_config import (
     load_user_config,
     save_user_config,
 )
-from ...llm import DEFAULT_CHAT_MODEL, list_available_models
+from ...llm import (
+    DEFAULT_CHAT_MODEL,
+    DEFAULT_EMBEDDING_MODEL,
+    list_available_models,
+)
 from ..components import ActionButton, ButtonRow, StatusText
 from .base import BaseScreen
 
@@ -82,6 +86,11 @@ class SettingsScreen(BaseScreen):
                             id="sources_column",
                         ),
                         Vertical(
+                            Static("Embedding model:"),
+                            Select(
+                                [(DEFAULT_EMBEDDING_MODEL, DEFAULT_EMBEDDING_MODEL)],
+                                id="embedding_model_select",
+                            ),
                             Static("Chat model:"),
                             Select(
                                 [(DEFAULT_CHAT_MODEL, DEFAULT_CHAT_MODEL)],
@@ -157,7 +166,16 @@ class SettingsScreen(BaseScreen):
             if normalized in ALLOWED_SOURCES:
                 sources_select.select(normalized)
 
-        self._seed_model_select(config.model.chat)
+        self._seed_model_select(
+            "#embedding_model_select",
+            config.model.embedding,
+            DEFAULT_EMBEDDING_MODEL,
+        )
+        self._seed_model_select(
+            "#model_select",
+            config.model.chat,
+            DEFAULT_CHAT_MODEL,
+        )
         self.query_one("#default_search_input", Input).value = config.search.query
         self.query_one("#default_location_input", Input).value = config.search.location
         self.query_one("#score_mode_select", Select).value = config.scoring.mode
@@ -221,25 +239,31 @@ class SettingsScreen(BaseScreen):
             self._load_model_catalog()
 
     # ------------------------------------------------------------------
-    # Chat model catalog
+    # Model catalog
     # ------------------------------------------------------------------
 
-    def _seed_model_select(self, saved_model: str) -> None:
-        """Offer the saved chat model (plus the builtin default) in the selector.
+    def _seed_model_select(
+        self,
+        selector_id: str,
+        saved_model: str,
+        default_model: str,
+    ) -> None:
+        """Offer the saved model (plus the builtin default) in a selector.
 
         This is the pre-catalog state: if the oMLX fetch fails the selector
         keeps these options, so the saved model always stays selectable.
 
         Args:
-            saved_model: The currently configured chat model id; blank values
-                fall back to the builtin default so the selector is never
-                empty.
+            selector_id: The model selector widget id.
+            saved_model: The currently configured model id; blank values fall
+                back to the builtin default so the selector is never empty.
+            default_model: The builtin default for this selector.
         """
-        resolved = (saved_model or "").strip() or DEFAULT_CHAT_MODEL
+        resolved = (saved_model or "").strip() or default_model
         options = [(resolved, resolved)]
-        if DEFAULT_CHAT_MODEL != resolved:
-            options.append((DEFAULT_CHAT_MODEL, DEFAULT_CHAT_MODEL))
-        model_select = self.query_one("#model_select", Select)
+        if default_model != resolved:
+            options.append((default_model, default_model))
+        model_select = self.query_one(selector_id, Select)
         model_select.set_options(options)
         model_select.value = resolved
 
@@ -268,40 +292,76 @@ class SettingsScreen(BaseScreen):
             return
         self.call_after_refresh(self._apply_model_catalog, models)
 
-    def _apply_model_catalog(self, models: list[str]) -> None:
-        """Refill the chat-model selector from the fetched catalog.
-
-        The saved model is kept selectable even when the catalog omits it
-        (``/v1/models`` may lag behind or omit models), and the status line
-        reports the outcome.
+    def _populate_model_select(
+        self,
+        selector_id: str,
+        models: list[str],
+        fallback_model: str,
+    ) -> str:
+        """Refill one model selector from the catalog, keeping its selection.
 
         Args:
+            selector_id: The model selector widget id.
             models: The model ids reported by the oMLX endpoint.
+            fallback_model: Builtin default used when the selector is blank
+                and the catalog is empty.
+
+        Returns:
+            The model id selected after the refill.
         """
-        model_select = self.query_one("#model_select", Select)
+        model_select = self.query_one(selector_id, Select)
         selected_value = model_select.value
         saved_model = selected_value if isinstance(selected_value, str) else ""
         options = [(model_id, model_id) for model_id in models]
         if saved_model and saved_model not in models:
             options.append((saved_model, saved_model))
         if not options:
-            options = [(DEFAULT_CHAT_MODEL, DEFAULT_CHAT_MODEL)]
-            saved_model = DEFAULT_CHAT_MODEL
+            saved_model = fallback_model
+            options = [(fallback_model, fallback_model)]
         model_select.set_options(options)
         model_select.value = saved_model
+        return saved_model
+
+    def _apply_model_catalog(self, models: list[str]) -> None:
+        """Refill the embedding and chat model selectors from the catalog.
+
+        Each saved model is kept selectable even when the catalog omits it
+        (``/v1/models`` may lag behind or omit models), and the status line
+        reports the outcome.
+
+        Args:
+            models: The model ids reported by the oMLX endpoint.
+        """
+        embedding_model = self._populate_model_select(
+            "#embedding_model_select",
+            models,
+            DEFAULT_EMBEDDING_MODEL,
+        )
+        chat_model = self._populate_model_select(
+            "#model_select",
+            models,
+            DEFAULT_CHAT_MODEL,
+        )
         self._model_catalog_loaded = True
 
         if self._save_status_written:
             return
         status = self.query_one("#settings_status", StatusText)
+        missing = []
+        if embedding_model not in models:
+            missing.append(("embedding", embedding_model))
+        if chat_model not in models:
+            missing.append(("chat", chat_model))
         if not models:
             status.set_message(
-                "oMLX listed no models — keeping the configured model selectable."
+                "oMLX listed no models — keeping the configured models selectable."
             )
-        elif saved_model not in models:
+        elif missing:
+            details = ", ".join(
+                f"{role} '{model_id}'" for role, model_id in missing
+            )
             status.set_message(
-                f"oMLX does not list the saved model '{saved_model}' — "
-                "keeping it selectable."
+                f"oMLX does not list the saved {details} — keeping selectable."
             )
         else:
             status.set_message(f"Loaded {len(models)} models from oMLX.")
@@ -506,6 +566,10 @@ class SettingsScreen(BaseScreen):
 
         selected_model = self.query_one("#model_select", Select).value
         model = selected_model if isinstance(selected_model, str) else ""
+        selected_embedding = self.query_one("#embedding_model_select", Select).value
+        embedding_model = (
+            selected_embedding if isinstance(selected_embedding, str) else ""
+        )
         default_search = self.query_one("#default_search_input", Input).value.strip()
         default_location = self.query_one("#default_location_input", Input).value.strip()
         mode = str(self.query_one("#score_mode_select", Select).value)
@@ -522,6 +586,8 @@ class SettingsScreen(BaseScreen):
         config.search.location = default_location
         if model:
             config.model.chat = model
+        if embedding_model:
+            config.model.embedding = embedding_model
         config.scoring.mode = mode
         config.prompts.system = system_prompt
 

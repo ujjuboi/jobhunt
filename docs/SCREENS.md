@@ -225,6 +225,7 @@ Configuration UI for sources, models, scoring, and system prompts.
 | `#base_url` | Static | oMLX endpoint display (read-only) |
 | `#api_key` | Static | API key display (masked, read-only) |
 | `#sources_select` | SelectionList | Multi-select over the known sources (checked from config) |
+| `#embedding_model_select` | Select | Embedding model; populated from the oMLX catalog on mount |
 | `#model_select` | Select | Chat model; populated from the oMLX catalog on mount |
 | `#score_mode_select` | Select | Scoring mode: hybrid/embedding/llm |
 | `#system_prompt` | TextArea | System prompt for the agent |
@@ -234,10 +235,11 @@ Configuration UI for sources, models, scoring, and system prompts.
 | `#linkedin_status` | StatusText | LinkedIn login status |
 
 **Model catalog:** on mount the screen queries the oMLX models endpoint in the
-background (worker pattern) to populate `#model_select`, preselecting the saved
-model. When the server is unreachable the selector falls back to the configured
-model (plus the builtin default) with a status note; a saved model missing from
-the catalog stays selectable. A failed fetch is retried when the tab is revisited.
+background (worker pattern) to populate `#embedding_model_select` and
+`#model_select`, preselecting the saved models. When the server is unreachable
+both selectors fall back to the configured models (plus the builtin defaults)
+with a status note; a saved model missing from the catalog stays selectable in
+its selector. A failed fetch is retried when the tab is revisited.
 
 **Sources:** every checkbox offered is a valid source by construction
 (`ALLOWED_SOURCES`); saving with nothing checked keeps the previously saved

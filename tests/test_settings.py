@@ -13,10 +13,10 @@ from textual.widgets import SelectionList, Select
 from jobhunt.app import JobHuntApp
 from jobhunt.app.screens import settings as settings_module
 from jobhunt.config.user_config import UserConfig, get_default_user_config
-from jobhunt.llm import DEFAULT_CHAT_MODEL
+from jobhunt.llm import DEFAULT_CHAT_MODEL, DEFAULT_EMBEDDING_MODEL
 
 #: Default model catalog used by :func:`_stub_deps` unless a test overrides it.
-DEFAULT_CATALOG = [DEFAULT_CHAT_MODEL, "qwen3-32b"]
+DEFAULT_CATALOG = [DEFAULT_CHAT_MODEL, DEFAULT_EMBEDDING_MODEL, "qwen3-32b"]
 
 
 def _stub_deps(monkeypatch, catalog=None, config=None):
@@ -92,6 +92,10 @@ def test_settings_screen_mounts_and_populates(monkeypatch):
             status = app.screen.query_one("#settings_status")
             assert await _wait_for(lambda: "Loaded" in str(status.content))
             assert app.screen.query_one("#model_select", Select).value == DEFAULT_CHAT_MODEL
+            assert (
+                app.screen.query_one("#embedding_model_select", Select).value
+                == DEFAULT_EMBEDDING_MODEL
+            )
 
     asyncio.run(run())
 
@@ -315,6 +319,9 @@ def test_settings_save_writes_user_config(monkeypatch):
             status = app.screen.query_one("#settings_status")
             assert await _wait_for(lambda: "Loaded" in str(status.content))
             app.screen.query_one("#model_select", Select).value = "qwen3-32b"
+            app.screen.query_one("#embedding_model_select", Select).value = (
+                DEFAULT_EMBEDDING_MODEL
+            )
             app.screen.query_one("#score_mode_select", Select).value = "llm"
             app.screen.query_one("#system_prompt").text = "Be concise."
             await pilot.pause()
@@ -328,13 +335,17 @@ def test_settings_save_writes_user_config(monkeypatch):
     assert isinstance(cfg, UserConfig)
     assert cfg.sources.enabled == ["greenhouse", "ashby"]
     assert cfg.model.chat == "qwen3-32b"
+    assert cfg.model.embedding == DEFAULT_EMBEDDING_MODEL
     assert cfg.scoring.mode == "llm"
     assert cfg.prompts.system == "Be concise."
 
 
 def test_model_select_prefills_from_catalog(monkeypatch):
-    """The catalog populates the selector and preselects the saved model."""
-    _stub_deps(monkeypatch, catalog=[DEFAULT_CHAT_MODEL, "model-b"])
+    """The catalog populates the selectors and preselects the saved models."""
+    _stub_deps(
+        monkeypatch,
+        catalog=[DEFAULT_CHAT_MODEL, DEFAULT_EMBEDDING_MODEL, "model-b"],
+    )
 
     async def run():
         app = JobHuntApp()
@@ -344,12 +355,16 @@ def test_model_select_prefills_from_catalog(monkeypatch):
             await asyncio.sleep(0.1)
             screen = app.screen
             status = screen.query_one("#settings_status")
-            assert await _wait_for(lambda: "Loaded 2 models" in str(status.content))
+            assert await _wait_for(lambda: "Loaded 3 models" in str(status.content))
             model_select = screen.query_one("#model_select", Select)
             assert model_select.value == DEFAULT_CHAT_MODEL
             # Both catalog models are selectable.
             model_select.value = "model-b"
             assert model_select.value == "model-b"
+            embedding_select = screen.query_one("#embedding_model_select", Select)
+            assert embedding_select.value == DEFAULT_EMBEDDING_MODEL
+            embedding_select.value = "model-b"
+            assert embedding_select.value == "model-b"
 
     asyncio.run(run())
 
@@ -367,14 +382,18 @@ def test_saved_model_missing_from_catalog_stays_selectable(monkeypatch):
             screen = app.screen
             status = screen.query_one("#settings_status")
             assert await _wait_for(
-                lambda: "does not list the saved model" in str(status.content)
+                lambda: "does not list the saved" in str(status.content)
             )
             model_select = screen.query_one("#model_select", Select)
             assert model_select.value == DEFAULT_CHAT_MODEL
+            embedding_select = screen.query_one("#embedding_model_select", Select)
+            assert embedding_select.value == DEFAULT_EMBEDDING_MODEL
             # Switching away and back proves the unlisted saved model is still
             # offered (otherwise the assignment would raise).
             model_select.value = "model-a"
             model_select.value = DEFAULT_CHAT_MODEL
+            embedding_select.value = "model-b"
+            embedding_select.value = DEFAULT_EMBEDDING_MODEL
 
     asyncio.run(run())
 
