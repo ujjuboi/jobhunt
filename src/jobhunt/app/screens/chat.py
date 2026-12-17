@@ -30,10 +30,53 @@ from .base import BaseScreen
 
 logger = logging.getLogger(__name__)
 
-#: Maximum number of characters of a job description sent to the model.
-MAX_JOB_CONTEXT_CHARS = 4000
-#: Maximum number of characters of a resume profile sent to the model.
-MAX_RESUME_CONTEXT_CHARS = 8000
+
+def _max_job_context_chars() -> int:
+    """Return the configured character limit for job descriptions.
+
+    Returns:
+        The ``context.max_job_context_chars`` value from the user config.
+    """
+    return get_user_config().context.max_job_context_chars
+
+
+def _max_resume_context_chars() -> int:
+    """Return the configured character limit for resume profiles.
+
+    Returns:
+        The ``context.max_resume_context_chars`` value from the user config.
+    """
+    return get_user_config().context.max_resume_context_chars
+
+
+def _truncate_to_limit(text: str, limit: int, label: str) -> str:
+    """Truncate ``text`` to at most ``limit`` characters on a line boundary.
+
+    Cutting on the last newline before the limit keeps the retained head
+    readable (no bullet or sentence is sliced mid-line). When the text is
+    truncated, a marker records how many characters were omitted so the user
+    and the model know the block is incomplete.
+
+    Args:
+        text: The text to truncate.
+        limit: Maximum number of characters to keep from ``text``.
+        label: Label used in the truncation marker (e.g. ``"description"``).
+
+    Returns:
+        ``text`` unchanged when it fits within ``limit``; otherwise the
+        truncated head followed by the omission marker.
+    """
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    last_newline = head.rfind("\n")
+    if last_newline > 0:
+        head = head[:last_newline]
+    omitted = len(text) - len(head)
+    return (
+        f"{head}\n… ({label} truncated: {omitted:,} of {len(text):,} "
+        "characters omitted)"
+    )
 
 
 def _profile_value(profile: Any, field: str, default: Any = "") -> Any:
@@ -84,7 +127,11 @@ def _format_profile_section(section: Any) -> List[str]:
     return lines
 
 
-def build_resume_context(profile: Any, source: str | None = None) -> str:
+def build_resume_context(
+    profile: Any,
+    source: str | None = None,
+    max_chars: int | None = None,
+) -> str:
     """Describe a candidate profile for the model.
 
     Accepts either the parsed resume profile or the profile stored in the
@@ -96,12 +143,16 @@ def build_resume_context(profile: Any, source: str | None = None) -> str:
             candidate.
         source: Optional label for where the profile came from (for example
             the selected resume filename).
+        max_chars: Optional character limit for the rendered context; when
+            ``None``, the configured ``context.max_resume_context_chars``
+            limit is used.
 
     Returns:
         A block of text with the candidate's contact details, summary,
         skills, experience, education, certifications, and projects, ready
-        to be used as chat context. Returns an empty string when ``profile``
-        is ``None``.
+        to be used as chat context. Long profiles are truncated on a line
+        boundary with an omission marker. Returns an empty string when
+        ``profile`` is ``None``.
     """
     if profile is None:
         return ""
@@ -147,28 +198,26 @@ def build_resume_context(profile: Any, source: str | None = None) -> str:
             lines.append(f"- {certification}")
 
     context = "\n".join(lines)
-    if len(context) > MAX_RESUME_CONTEXT_CHARS:
-        context = (
-            context[:MAX_RESUME_CONTEXT_CHARS]
-            + "\n… (resume context truncated)"
-        )
-    return context
+    limit = max_chars if max_chars is not None else _max_resume_context_chars()
+    return _truncate_to_limit(context, limit, "resume context")
 
 
-def build_job_context(job_entry: Job) -> str:
+def build_job_context(job_entry: Job, max_chars: int | None = None) -> str:
     """Describe a job for the model.
 
     Args:
         job_entry: The job to describe.
+        max_chars: Optional character limit for the description; when
+            ``None``, the configured ``context.max_job_context_chars``
+            limit is used.
 
     Returns:
-        A block of text with the job's metadata and (truncated)
-        description, ready to be used as chat context.
+        A block of text with the job's metadata and description, ready to
+        be used as chat context. Long descriptions are truncated on a line
+        boundary with an omission marker.
     """
-    description = job_entry.description or ""
-    truncated = len(description) > MAX_JOB_CONTEXT_CHARS
-    if truncated:
-        description = description[:MAX_JOB_CONTEXT_CHARS] + "\n… (description truncated)"
+    limit = max_chars if max_chars is not None else _max_job_context_chars()
+    description = _truncate_to_limit(job_entry.description or "", limit, "description")
     posted = (
         job_entry.posted_date.strftime("%Y-%m-%d")
         if job_entry.posted_date

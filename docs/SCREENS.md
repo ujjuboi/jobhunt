@@ -210,7 +210,9 @@ finishes, errors, or is stopped.
 `ResumeManager.list_available_resumes()`. Selecting a resume parses its profile and
 injects it into `self.messages` as a `system` message (name, contact details, summary,
 skills, experience, education, projects, certifications), with a "Resume context" line
-echoed in the transcript. When no DOCX is selected, the profile synced to the database
+echoed in the transcript. The rendered profile is truncated on a line boundary at the
+configured `context.max_resume_context_chars` limit (default 32,000 characters) with an
+omission marker. When no DOCX is selected, the profile synced to the database
 (`database.get_profile()`) is used as a fallback and merged into the base system prompt.
 Choosing the blank selector option detaches the resume context; selecting another resume
 replaces it.
@@ -231,7 +233,8 @@ responding.
 saved job can be picked from `#chat_job_select` (populated from `database.get_jobs()` and
 refreshed whenever the Chat screen is shown). Selecting a job or handing one over appends
 the job to the conversation as a `system` message (title, company, location, posting date,
-id, URL, and a description truncated to 4,000 characters), echoes it in the transcript as
+id, URL, and a description truncated on a line boundary at the configured
+`context.max_job_context_chars` limit, default 16,000 characters), echoes it in the transcript as
 a "Job context" line, and pre-fills the input with the starter question "What should I
 know about this job?". Selecting another job replaces the system message and updates the
 transcript echo in place; choosing the blank option detaches the job context. The context

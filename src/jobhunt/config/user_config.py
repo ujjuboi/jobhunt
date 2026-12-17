@@ -85,6 +85,18 @@ class ScoringConfig(BaseModel):
     mode: str = "hybrid"
 
 
+class ContextConfig(BaseModel):
+    """Character caps for the job/resume text injected into chat context.
+
+    Limits are measured in characters (roughly 4 characters per token). The
+    defaults cover nearly every real-world job description and resume; models
+    with a smaller context window may need the values lowered in the config
+    file, and larger-context models can raise them.
+    """
+    max_job_context_chars: int = 16_000
+    max_resume_context_chars: int = 32_000
+
+
 class UserConfig(BaseModel):
     """Validated user configuration.
 
@@ -95,6 +107,7 @@ class UserConfig(BaseModel):
     prompts: PromptConfig = Field(default_factory=PromptConfig)
     model: ModelConfig = Field(default_factory=ModelConfig)
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
+    context: ContextConfig = Field(default_factory=ContextConfig)
 
     # ------------------------------------------------------------------
     # Helpers
@@ -149,6 +162,11 @@ def _validate(config: UserConfig) -> UserConfig:
         }
     if config.scoring.mode not in ALLOWED_SCORING_MODES:
         config.scoring.mode = "hybrid"
+    defaults = ContextConfig()
+    if config.context.max_job_context_chars < 1:
+        config.context.max_job_context_chars = defaults.max_job_context_chars
+    if config.context.max_resume_context_chars < 1:
+        config.context.max_resume_context_chars = defaults.max_resume_context_chars
     return config
 
 
@@ -215,6 +233,11 @@ def _to_toml(config: UserConfig) -> str:
     lines.append(f'chat = {_quote(config.model.chat)}')
     lines.append(f'embedding = {_quote(config.model.embedding)}')
     lines.append(f'confirm = {_quote(config.model.confirm)}')
+
+    lines.append("")
+    lines.append("[context]")
+    lines.append(f"max_job_context_chars = {config.context.max_job_context_chars}")
+    lines.append(f"max_resume_context_chars = {config.context.max_resume_context_chars}")
 
     lines.append("")
     lines.append("[scoring]")
