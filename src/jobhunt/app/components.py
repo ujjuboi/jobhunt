@@ -842,7 +842,13 @@ class NavBar(Horizontal):
         super().__init__(*args, id="nav_bar", **kwargs)
 
     def compose(self):
-        """Yield plain Buttons for every nav button, gating Search.
+        """Yield plain Buttons for every nav button.
+
+        Every tab is rendered unconditionally: the Search screen browses
+        every enabled source (keyword search for Indeed/LinkedIn, company
+        boards for Greenhouse/Lever/Ashby), so gating the tab on the
+        presence of a keyword source hid a usable screen from board-only
+        configurations.
 
         The dashboard button always starts with ``.active`` so the highlight
         is present even when ``on_mount`` has not yet fired (CI headless
@@ -850,14 +856,11 @@ class NavBar(Horizontal):
         tests).  ``on_mount`` will re-apply the class if the active tab
         changes.
         """
-        from jobhunt.config.user_config import keyword_search_available
-
         for button_id, screen, label in NAV_BUTTONS:
-            if screen != "search" or keyword_search_available():
-                button = Button(label, id=button_id)
-                if button_id == "dashboard_btn":
-                    button.add_class("active")
-                yield button
+            button = Button(label, id=button_id)
+            if button_id == "dashboard_btn":
+                button.add_class("active")
+            yield button
 
     def on_mount(self) -> None:
         """Apply the active class to the current tab button."""

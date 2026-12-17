@@ -104,8 +104,10 @@ sources and, for board sources, fetches jobs from each configured company.
 
 `KEYWORD_SOURCES = ("indeed", "linkedin")` — sources that support free-text keyword search.
 
-`keyword_search_available()` checks if any keyword-search source is enabled. The Search
-screen uses this to determine which sources to query with the user's search query.
+The Search tab is always shown. The Search screen iterates every enabled source: keyword
+sources are queried with the user's search text, and board sources are browsed through
+their configured company slugs. If no source is enabled at all, the screen says so instead
+of browsing.
 
 Board sources (Greenhouse, Lever, Ashby) only support company-specific job fetching — their
 `search_jobs` method falls back to `get_jobs(query, ...)` treating the query as a company

@@ -5,9 +5,12 @@ The screen fetches jobs from every configured source on mount/refresh and
 then narrows the result list as the user types. Greenhouse/Lever/Ashby are
 company-only boards; only Indeed/LinkedIn provide a site-wide search.
 """
+import asyncio
+
 import pytest
 from unittest.mock import Mock, patch
 
+from jobhunt.app import JobHuntApp
 from jobhunt.app.screens.search import SearchScreen
 
 
@@ -297,3 +300,86 @@ def test_browse_uses_query_and_location_filters():
             raise_errors=True
         )
         assert jobs == [match]
+
+
+def _stub_mount(screen):
+    """Prepare ``screen`` for a headless ``on_mount()`` call.
+
+    Returns:
+        A ``(statuses, started)`` pair recording status messages and the
+        worker groups started by the mount.
+    """
+    statuses: list[str] = []
+    started: list[str] = []
+    screen._apply_default_filters = lambda: None
+    screen._set_status = statuses.append
+    screen._set_loading = lambda loading: None
+    screen._async_browse = lambda *args, **kwargs: None
+
+    def fake_run_worker(coro, group, loading_message=None):
+        started.append(group)
+
+    screen._run_worker = fake_run_worker
+    return statuses, started
+
+
+def test_on_mount_browses_board_only_sources():
+    """Board-only configs (Greenhouse/Lever/Ashby) browse on mount.
+
+    Regression test: the mount gate used to refuse to browse unless Indeed
+    or LinkedIn was enabled, leaving board-only configurations with a
+    useless "Search requires Indeed or LinkedIn" message.
+    """
+    mock_config = _make_config(
+        ["greenhouse"], companies={"greenhouse": ["stripe"]}
+    )
+    screen = SearchScreen()
+    statuses, started = _stub_mount(screen)
+
+    with patch('jobhunt.app.screens.search.get_user_config', return_value=mock_config):
+        screen.on_mount()
+
+    assert started == ["search"]
+    assert "Searching configured sources" in statuses[-1]
+
+
+def test_on_mount_reports_when_no_sources_are_enabled():
+    """Without any enabled source the screen explains what to do."""
+    mock_config = _make_config([])
+    screen = SearchScreen()
+    statuses, started = _stub_mount(screen)
+
+    with patch('jobhunt.app.screens.search.get_user_config', return_value=mock_config):
+        screen.on_mount()
+
+    assert started == []
+    assert "No sources enabled" in statuses[-1]
+
+
+def test_search_tab_is_shown_for_board_only_config(tmp_path, monkeypatch):
+    """The Search tab is present even when only board sources are enabled."""
+    from jobhunt.config.user_config import (
+        get_default_user_config,
+        get_user_config,
+        save_user_config,
+    )
+
+    config = get_default_user_config()
+    config.sources.enabled = ["greenhouse"]
+    config.sources.companies = {"greenhouse": ["stripe"]}
+    path = tmp_path / "config.toml"
+    save_user_config(config, str(path))
+    monkeypatch.setenv("JOBHUNT_CONFIG", str(path))
+    get_user_config.cache_clear()
+
+    async def run():
+        app = JobHuntApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await asyncio.sleep(0.1)
+            nav = app.screen.query_one("#nav_bar")
+            assert nav.query_one("#search_btn") is not None
+
+    try:
+        asyncio.run(run())
+    finally:
+        get_user_config.cache_clear()
