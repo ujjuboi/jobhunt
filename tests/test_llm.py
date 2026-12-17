@@ -195,17 +195,25 @@ class FakeModelsEndpoint:
 
 
 def test_list_available_models_returns_sorted_ids(monkeypatch):
-    monkeypatch.setattr(
-        llm, "_build_client",
-        lambda: SimpleNamespace(models=FakeModelsEndpoint(["zulu-model", "alpha-model"])),
-    )
+    seen_kwargs = {}
+
+    def fake_build_client(**kwargs):
+        seen_kwargs.update(kwargs)
+        return SimpleNamespace(models=FakeModelsEndpoint(["zulu-model", "alpha-model"]))
+
+    monkeypatch.setattr(llm, "_build_client", fake_build_client)
     assert llm.list_available_models() == ["alpha-model", "zulu-model"]
+    # The catalog lookup is a fast, single-attempt request.
+    assert seen_kwargs == {
+        "max_retries": 0,
+        "timeout": llm.MODEL_CATALOG_TIMEOUT_SECONDS,
+    }
 
 
 def test_list_available_models_propagates_errors(monkeypatch):
     """Connection/auth failures must reach the caller for a graceful message."""
 
-    def unreachable():
+    def unreachable(**kwargs):
         raise ConnectionError("connection refused")
 
     monkeypatch.setattr(llm, "_build_client", unreachable)

@@ -481,6 +481,9 @@ def test_save_without_sources_keeps_previous_with_note(monkeypatch):
             status = app.screen.query_one("#settings_status").content
             assert "Saved config" in str(status)
             assert "kept the previous list" in str(status)
+            # The checkboxes are re-checked to match the kept config.
+            selected = app.screen.query_one("#sources_select", SelectionList).selected
+            assert set(selected) == {"greenhouse", "lever", "ashby"}
 
     asyncio.run(run())
 

@@ -33,6 +33,8 @@ except ImportError:
 DEFAULT_CHAT_MODEL = "gemma-4-e4b-bf16"
 DEFAULT_EMBEDDING_MODEL = "bge-m3-mlx-fp16"
 DEFAULT_TIMEOUT_SECONDS = 60.0
+#: Short timeout for the one-shot model catalog lookup on the Settings screen.
+MODEL_CATALOG_TIMEOUT_SECONDS = 5.0
 
 # Transient conditions worth retrying with backoff.
 TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
@@ -145,8 +147,19 @@ def retry(max_retries: int = 3, base_delay: float = 0.5, jitter: float = 0.1):
     return decorator
 
 
-def _build_client():
-    """Create the OpenAI client, with timeouts, from the current oMLX settings."""
+def _build_client(
+    max_retries: int = 2,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+):
+    """Create the OpenAI client, with timeouts, from the current oMLX settings.
+
+    Args:
+        max_retries: Number of SDK-level retries for transient failures.
+        timeout: Per-request timeout in seconds.
+
+    Returns:
+        A configured :class:`openai.OpenAI` client.
+    """
     from openai import OpenAI
     from .config import get_omlx_settings
 
@@ -154,8 +167,8 @@ def _build_client():
     return OpenAI(
         base_url=settings.base_url,
         api_key=settings.api_key,
-        timeout=DEFAULT_TIMEOUT_SECONDS,
-        max_retries=2,
+        timeout=timeout,
+        max_retries=max_retries,
     )
 
 
@@ -174,7 +187,10 @@ def list_available_models() -> List[str]:
         Exception: Connection, authentication, and protocol failures propagate
             unchanged so callers can render a descriptive message.
     """
-    client = _build_client()
+    client = _build_client(
+        max_retries=0,
+        timeout=MODEL_CATALOG_TIMEOUT_SECONDS,
+    )
     response = client.models.list()
     return sorted(model.id for model in response.data)
 

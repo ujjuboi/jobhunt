@@ -49,6 +49,9 @@ class SettingsScreen(BaseScreen):
         #: Whether the oMLX model catalog has been loaded at least once; a
         #: failed fetch is retried when the screen is resumed.
         self._model_catalog_loaded: bool = False
+        #: Whether the user has saved (and therefore owns the status line);
+        #: a late catalog result must not overwrite the save outcome.
+        self._save_status_written: bool = False
 
     def _get_content(self):
         """Compose the settings body.
@@ -264,6 +267,8 @@ class SettingsScreen(BaseScreen):
         model_select.value = saved_model
         self._model_catalog_loaded = True
 
+        if self._save_status_written:
+            return
         status = self.query_one("#settings_status", StatusText)
         if not models:
             status.set_message(
@@ -284,6 +289,8 @@ class SettingsScreen(BaseScreen):
         so saving still works; the real cause is logged, never dumped into
         the UI. The fetch is retried when the screen is resumed.
         """
+        if self._save_status_written:
+            return
         self.query_one("#settings_status", StatusText).set_message(
             f"Could not reach oMLX at {self._omlx_base_url} — "
             "showing the configured model only."
@@ -480,6 +487,7 @@ class SettingsScreen(BaseScreen):
 
         config: UserConfig = load_user_config()
         notes = []
+        kept_previous_sources = not sources
         if sources:
             config.sources.enabled = sources
         else:
@@ -489,11 +497,26 @@ class SettingsScreen(BaseScreen):
         config.scoring.mode = mode
         config.prompts.system = system_prompt
 
+        self._save_status_written = True
         try:
             path = save_user_config(config)
+            if kept_previous_sources:
+                self._restore_sources_selection(config.sources.enabled)
             message = f"Saved config to {path}"
             if notes:
                 message += f" ({'; '.join(notes)})"
             status.set_message(message)
         except Exception as error:
             status.set_message(f"Failed to save config: {error}")
+
+    def _restore_sources_selection(self, enabled_sources: list[str]) -> None:
+        """Re-check the kept sources so the UI matches the saved config.
+
+        Args:
+            enabled_sources: The source names persisted to the config file.
+        """
+        sources_select = self.query_one("#sources_select", SelectionList)
+        for source in enabled_sources:
+            normalized = source.lower()
+            if normalized in ALLOWED_SOURCES:
+                sources_select.select(normalized)
