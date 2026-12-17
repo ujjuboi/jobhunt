@@ -118,7 +118,28 @@ ButtonRow > Input {
     height: 6;
 }
 
-#linkedin_block {
+/* Settings blocks size to their content: Vertical/Container default to
+   height 1fr, which squeezed the taller form controls into clipped slices
+   on short terminals (and pushed the Save button around as blocks grew). */
+#omlx_block, #app_settings_block, #linkedin_block, #prompt_block {
+    height: auto;
+}
+
+/* The sources multi-select sits beside the model/scoring selectors so the
+   taller checkbox list never pushes the action buttons off screen. */
+#settings_columns {
+    height: auto;
+    width: 1fr;
+}
+
+#sources_column {
+    width: 22;
+    height: auto;
+    margin-right: 2;
+}
+
+#model_column {
+    width: 1fr;
     height: auto;
 }
 

@@ -159,6 +159,26 @@ def _build_client():
     )
 
 
+def list_available_models() -> List[str]:
+    """List the model ids served by the configured oMLX endpoint.
+
+    Queries the OpenAI-compatible models endpoint (``/models``) with a client
+    built from the current oMLX settings. A single attempt is made (no
+    retries): the Settings screen prefers a fast, graceful fallback to the
+    configured model over a slow retry loop while the server is down.
+
+    Returns:
+        The available model ids, sorted alphabetically.
+
+    Raises:
+        Exception: Connection, authentication, and protocol failures propagate
+            unchanged so callers can render a descriptive message.
+    """
+    client = _build_client()
+    response = client.models.list()
+    return sorted(model.id for model in response.data)
+
+
 @retry(max_retries=3)
 def complete(messages: List[Dict[str, str]], model: Optional[str] = None, **kwargs: Any) -> str:
     """Run a chat completion and return the plain-text reply.
