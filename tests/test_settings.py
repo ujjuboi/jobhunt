@@ -321,3 +321,24 @@ def test_linkedin_status_shows_signed_in_email(monkeypatch, tmp_path):
             assert status.has_class("signed_in")
 
     asyncio.run(run())
+
+
+def test_settings_saves_default_search_strings(monkeypatch):
+    captured = _stub_deps(monkeypatch)
+
+    async def run():
+        app = JobHuntApp()
+        async with app.run_test(size=(140, 45)) as pilot:
+            await asyncio.sleep(0.1)
+            await pilot.click("#settings_btn")
+            await asyncio.sleep(0.1)
+            app.screen.query_one("#default_search_input").value = "python developer"
+            app.screen.query_one("#default_location_input").value = "berlin"
+            await pilot.click("#save_config_btn")
+            await asyncio.sleep(0.1)
+
+    asyncio.run(run())
+
+    cfg = captured["config"]
+    assert cfg.search.query == "python developer"
+    assert cfg.search.location == "berlin"

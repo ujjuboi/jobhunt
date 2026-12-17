@@ -62,6 +62,7 @@ class SearchScreen(BaseScreen):
 
     def on_mount(self) -> None:
         """Auto-browse the configured sources when the screen mounts."""
+        self._apply_default_filters()
         if not keyword_search_available():
             self._set_status("Search requires Indeed or LinkedIn — enable one in Settings.")
             return
@@ -74,6 +75,19 @@ class SearchScreen(BaseScreen):
             "search",
             loading_message="Searching configured sources…",
         )
+
+    def _apply_default_filters(self) -> None:
+        """Populate the search inputs from the configured default strings."""
+        config = get_user_config()
+        search_defaults = getattr(config, "search", None)
+        default_query = getattr(search_defaults, "query", "")
+        default_location = getattr(search_defaults, "location", "")
+        if not isinstance(default_query, str):
+            default_query = ""
+        if not isinstance(default_location, str):
+            default_location = ""
+        self.query_one("#search_input", Input).value = default_query
+        self.query_one("#location_input", Input).value = default_location
 
     # ── events ────────────────────────────────────────────────────────────
 

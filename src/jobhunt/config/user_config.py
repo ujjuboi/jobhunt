@@ -38,6 +38,30 @@ class SourceConfig(BaseModel):
     companies: Dict[str, List[str]] = Field(default_factory=dict)
 
 
+class SearchConfig(BaseModel):
+    """Default keyword and location strings for the Search screen."""
+    query: str = ""
+    location: str = ""
+
+    @property
+    def default_query(self) -> str:
+        """Alias for :attr:`query`."""
+        return self.query
+
+    @default_query.setter
+    def default_query(self, value: str) -> None:
+        self.query = value
+
+    @property
+    def default_location(self) -> str:
+        """Alias for :attr:`location`."""
+        return self.location
+
+    @default_location.setter
+    def default_location(self, value: str) -> None:
+        self.location = value
+
+
 class PromptConfig(BaseModel):
     """System/instructions prompts passed to the model."""
     system: str = "You are a helpful job-hunting assistant."
@@ -67,6 +91,7 @@ class UserConfig(BaseModel):
     All fields have defaults so a missing/invalid file degrades gracefully.
     """
     sources: SourceConfig = Field(default_factory=SourceConfig)
+    search: SearchConfig = Field(default_factory=SearchConfig)
     prompts: PromptConfig = Field(default_factory=PromptConfig)
     model: ModelConfig = Field(default_factory=ModelConfig)
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
@@ -174,6 +199,11 @@ def _to_toml(config: UserConfig) -> str:
         lines.append("[sources.companies]")
         for source, slugs in companies.items():
             lines.append(f'{source} = {_list(slugs)}')
+
+    lines.append("")
+    lines.append("[search]")
+    lines.append(f'query = {_quote(config.search.query)}')
+    lines.append(f'location = {_quote(config.search.location)}')
 
     lines.append("")
     lines.append("[prompts]")
