@@ -192,13 +192,29 @@ Streaming chat transcript with the JobHunt agent.
 
 | Widget ID | Type | Purpose |
 |---|---|---|
-| `#chat_messages` | ScrollableTextWindow | Chat transcript |
+| `#chat_resume_select` | Select | Choose a DOCX resume as candidate context (blank detaches) |
+| `#chat_messages` | RichLog | Chat transcript (agent replies rendered from Markdown) |
 | `#chat_input` | Input | User message |
 | `#send_button` | Button | Send message |
+| `#stop_button` | Button | Stop the in-flight reply |
 
 **Streaming:** checks `hasattr(agent, "chat_stream")`. If available, streams text deltas
 incrementally into the transcript via an `asyncio.Queue`. Falls back to non-streaming
 (blocking) when streaming is unavailable.
+
+**Resume context:** `#chat_resume_select` is populated from
+`ResumeManager.list_available_resumes()`. Selecting a resume parses its profile and
+injects it into `self.messages` as a `system` message (name, contact details, summary,
+skills, experience, education, projects, certifications), with a "Resume context" line
+echoed in the transcript. When no DOCX is selected, the profile synced to the database
+(`database.get_profile()`) is used as a fallback and merged into the base system prompt.
+Choosing the blank selector option detaches the resume context; selecting another resume
+replaces it.
+
+**Markdown replies:** agent replies are rendered as Markdown (bold/italic, inline code,
+lists, headings, tables, code blocks) rather than raw syntax. User messages, context
+echoes, and error/status lines remain literal plain text so bracket characters display
+verbatim.
 
 **Error safety:** errors in the conversation are stored as neutral markers
 (`[error: see logs]`) in the transcript — never as raw error strings (which would pollute

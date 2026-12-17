@@ -256,3 +256,18 @@ HeaderIcon {
 #settings_content > ButtonRow {
     margin-top: 0;
 }
+
+/* Resume-context selector row above the chat transcript. */
+#chat_resume_row {
+    height: auto;
+}
+
+#chat_resume_label {
+    width: auto;
+    padding: 1 1 0 1;
+    color: $text-muted;
+}
+
+#chat_resume_row > Select {
+    width: 1fr;
+}
