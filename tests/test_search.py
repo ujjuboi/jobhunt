@@ -198,14 +198,75 @@ def test_render_filters_and_sets_status(monkeypatch):
 
     with patch('jobhunt.app.screens.search.get_user_config', return_value=mock_config):
         monkeypatch.setattr(screen, "_set_status", lambda msg: setattr(screen, "status", msg))
-        monkeypatch.setattr(screen, "query_one", lambda *a, **k: _FakeTextArea())
+        fake_table = _FakeTable()
+        monkeypatch.setattr(screen, "query_one", lambda *a, **k: fake_table)
         screen._render_results("engineer")
         assert "narrowed" in (screen.status or "").lower()
+        assert fake_table.keys == ["Backend Engineer-gitlab"]
 
         screen._render_results("")
         assert "2 jobs found" in screen.status
+        assert len(fake_table.keys) == 2
 
 
-class _FakeTextArea:
+def test_filter_by_location_narrows_results():
+    """The location predicate is independent of the keyword query."""
+    screen = SearchScreen()
+
+    j1 = _make_job("Backend Engineer", "gitlab", location="San Francisco, CA")
+    j2 = _make_job("Software Engineer", "acme", location="New York, NY")
+    j3 = _make_job("Recruiter", "acme", location="Remote")
+
+    assert screen._filter([j1, j2, j3], "engineer", "new york") == [j2]
+    assert screen._filter([j1, j2, j3], "", "remote") == [j3]
+    assert screen._filter([j1, j2, j3], "engineer", "") == [j1, j2]
+
+
+def test_render_with_location_filter_sets_status(monkeypatch):
+    """A location-only filter narrows the table and reports the count."""
+    screen = SearchScreen()
+    screen.status = None
+    screen.all_jobs = [
+        _make_job("Backend Engineer", "gitlab", job_id="a", location="Remote"),
+        _make_job("Software Engineer", "acme", job_id="b", location="Berlin"),
+    ]
+    fake_table = _FakeTable()
+    monkeypatch.setattr(screen, "_set_status", lambda msg: setattr(screen, "status", msg))
+    monkeypatch.setattr(screen, "query_one", lambda *a, **k: fake_table)
+
+    screen._render_results("", "berlin")
+
+    assert fake_table.keys == ["b"]
+    assert "narrowed" in screen.status.lower()
+    assert "1 of 2" in screen.status
+
+
+def test_selected_row_hands_off_to_jobs_screen(monkeypatch):
+    """Enter on a selected result opens it on the Jobs screen."""
+    screen = SearchScreen()
+    switched = []
+    mock_app = Mock()
+    mock_app.switch_screen = lambda name: switched.append(name)
+    monkeypatch.setattr(type(screen), "app", property(lambda self: mock_app))
+
+    event = Mock()
+    event.cell_key.row_key.value = "job-42"
+    screen.on_data_table_cell_selected(event)
+
+    assert mock_app.selected_job_id == "job-42"
+    assert mock_app.pending_open_job_id == "job-42"
+    assert switched == ["jobs"]
+
+
+class _FakeTable:
     def __init__(self):
-        self.text = ""
+        self.keys = []
+
+    def clear(self, columns=False):
+        self.keys = []
+
+    def add_column(self, *args, **kwargs):
+        pass
+
+    def add_row(self, *args, key=None, **kwargs):
+        self.keys.append(key)

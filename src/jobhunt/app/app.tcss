@@ -66,7 +66,7 @@
 /* The jobs and fit tables flex instead of growing to their full row count,
    so the panes below them (the job details card, the fit breakdown) stay
    on screen instead of being clipped by the content container. */
-#jobs_table, #fit_table {
+#jobs_table, #fit_table, #search_results {
     height: 1fr;
     min-height: 4;
 }
