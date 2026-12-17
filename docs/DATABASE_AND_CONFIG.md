@@ -173,6 +173,12 @@ TOML user config at `~/.config/jobhunt/config.toml`, overridable via `JOBHUNT_CO
 | `model.embedding` | `bge-m3-mlx-fp16` | Embedding model name |
 | `model.confirm` | *(same as chat)* | LLM confirm pass model |
 | `scoring.mode` | `"hybrid"` | Scoring mode |
+| `context.max_job_context_chars` | `16000` | Max characters of a job description injected into chat context |
+| `context.max_resume_context_chars` | `32000` | Max characters of a resume profile injected into chat context |
+
+The `context` limits are characters (roughly 4 characters per token). The defaults cover
+nearly every real-world job description and resume; long text is truncated on a line
+boundary with an omission marker. Lower them for models with a small context window.
 
 #### Validation
 

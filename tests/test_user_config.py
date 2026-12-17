@@ -118,3 +118,16 @@ def test_search_defaults_round_trip(tmp_path):
     reloaded = load_user_config(str(path))
     assert reloaded.search.query == "backend engineer"
     assert reloaded.search.location == "remote"
+
+
+def test_context_limits_round_trip(tmp_path):
+    """Custom chat context character limits survive a TOML save/load cycle."""
+    path = tmp_path / "config.toml"
+    config = get_default_user_config()
+    config.context.max_job_context_chars = 1234
+    config.context.max_resume_context_chars = 5678
+    save_user_config(config, str(path))
+
+    reloaded = load_user_config(str(path))
+    assert reloaded.context.max_job_context_chars == 1234
+    assert reloaded.context.max_resume_context_chars == 5678
