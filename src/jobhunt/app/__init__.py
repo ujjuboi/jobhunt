@@ -94,6 +94,7 @@ class JobHuntApp(App):
         super().__init__(*args, **kwargs)
         setup_logging()
         self.selected_job_id = None
+        self.pending_open_job_id = None
         self.active_tab: str = "dashboard"
         #: Whether the sidebar log panel is shown (read by :class:`LogPanel`).
         self.log_panel_visible: bool = True

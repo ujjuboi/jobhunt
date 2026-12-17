@@ -106,3 +106,15 @@ def test_invalid_scoring_env_still_raises(monkeypatch):
     monkeypatch.delenv("JOBHUNT_CONFIG", raising=False)
     with pytest.raises(ValueError):
         get_scoring_mode()
+
+def test_search_defaults_round_trip(tmp_path):
+    """Default search query and location survive a TOML save/load cycle."""
+    path = tmp_path / "config.toml"
+    config = get_default_user_config()
+    config.search.query = "backend engineer"
+    config.search.location = "remote"
+    save_user_config(config, str(path))
+
+    reloaded = load_user_config(str(path))
+    assert reloaded.search.query == "backend engineer"
+    assert reloaded.search.location == "remote"

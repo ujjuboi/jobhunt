@@ -23,8 +23,8 @@ from ..components import (
     ActionButton,
     ButtonRow,
     ContextMenu,
+    HyperlinkTextWindow,
     RowClickTable,
-    ScrollableTextWindow,
     StatusText,
 )
 from .base import BaseScreen
@@ -98,7 +98,7 @@ class JobsScreen(BaseScreen):
                 ActionButton("Refresh", id="refresh_button"),
                 StatusText("Page 1 of 1", id="jobs_page_indicator"),
             ),
-            ScrollableTextWindow(id="job_details"),
+            HyperlinkTextWindow(id="job_details"),
             ContextMenu(
                 Static("", id="job_menu_title", classes="context-menu--title"),
                 ActionButton("View Details", id="view_details_btn"),
@@ -112,6 +112,7 @@ class JobsScreen(BaseScreen):
     def on_mount(self) -> None:
         """Initialize the screen when mounted."""
         self._load_jobs()
+        self._consume_pending_open_job()
 
     def on_screen_resume(self) -> None:
         """Reload jobs and close the context menu when the user returns."""
@@ -119,6 +120,34 @@ class JobsScreen(BaseScreen):
         self._close_job_menu()
         if self.is_mounted:
             self._load_jobs()
+        self._consume_pending_open_job()
+
+    def open_job(self, job_id: str) -> bool:
+        """Select a job by id and show its details pane.
+
+        Args:
+            job_id: The id of the job to open.
+
+        Returns:
+            ``True`` when the job was found and opened, ``False`` otherwise.
+        """
+        self.app.selected_job_id = job_id
+        job_entry = self.database.get_job(job_id) if self.database is not None else None
+        if job_entry is None:
+            self._selected_job = None
+            self._set_status(f"Selected job ID: {job_id}")
+            return False
+        self._selected_job = job_entry
+        self._show_job_details()
+        return True
+
+    def _consume_pending_open_job(self) -> None:
+        """Open the app's pending job once, then clear the pending flag."""
+        job_id = getattr(self.app, "pending_open_job_id", None)
+        if not job_id:
+            return
+        self.app.pending_open_job_id = None
+        self.open_job(job_id)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Handle the pagination, refresh, and job action buttons.
@@ -236,7 +265,7 @@ class JobsScreen(BaseScreen):
         job_entry = self._selected_job
         if job_entry is None:
             return
-        details = self.query_one("#job_details", ScrollableTextWindow)
+        details = self.query_one("#job_details", HyperlinkTextWindow)
         details.text = format_job_card(job_entry)
         details.display = True
         self._close_job_menu()

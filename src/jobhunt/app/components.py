@@ -8,6 +8,7 @@ that previously lived in each screen:
 * :class:`ScreenTitle` - labeled page headings.
 * :class:`StatusText`  - one-line status widgets with a typed setter.
 * :class:`ScrollableTextWindow` - read-only, scrollable multi-line output.
+* :class:`HyperlinkTextWindow` - scrollable text with Ctrl-clickable URLs.
 * :class:`ActionButton` - raised action buttons (nav buttons stay plain).
 * :class:`RowClickTable` - data table that reports single row clicks.
 * :class:`ContextMenu` - floating menu of actions shown over a screen.
@@ -18,9 +19,12 @@ that previously lived in each screen:
 from __future__ import annotations
 
 import logging
+import re
 import time
+import webbrowser
 from typing import Optional
 
+from rich.style import Style
 from rich.text import Text
 from textual.app import ScreenStackError
 from textual.containers import Horizontal, Vertical
@@ -162,6 +166,92 @@ class ScrollableTextWindow(TextArea):
             read_only=True,
             show_line_numbers=False,
         )
+
+
+class HyperlinkTextWindow(Static):
+    """A read-only, scrollable text window that renders URLs as links.
+
+    URLs in the text are underlined and carry an OSC8 hyperlink style so
+    terminals can open them; Ctrl-clicking (or Cmd-clicking) a link inside
+    the TUI also opens it in the default browser.
+
+    Args:
+        text: The initial text content.
+        id: Optional widget ID (preserves existing ``#*`` ids).
+    """
+
+    DEFAULT_CSS = """
+    HyperlinkTextWindow {
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+    """
+
+    URL_PATTERN = re.compile(r"https?://[^\s]+")
+
+    def __init__(self, text: str = "", id: Optional[str] = None) -> None:
+        super().__init__(id=id)
+        self._text = ""
+        self.text = text
+
+    @property
+    def text(self) -> str:
+        """The plain text content of the window."""
+        return self._text
+
+    @text.setter
+    def text(self, value: str) -> None:
+        """Replace the content, rendering any URLs as hyperlinks.
+
+        Args:
+            value: The new plain text content.
+        """
+        self._text = value or ""
+        self.update(self._build_rich_text(self._text))
+
+    @classmethod
+    def _build_rich_text(cls, text: str) -> Text:
+        """Convert plain text into Rich text with clickable URL spans.
+
+        Args:
+            text: The plain text to render.
+
+        Returns:
+            A :class:`~rich.text.Text` with URL substrings styled as
+            underlined hyperlinks.
+        """
+        rendered = Text()
+        position = 0
+        for match in cls.URL_PATTERN.finditer(text):
+            url = match.group(0)
+            trailing = ""
+            while url and url[-1] in ".,;:!?)]}":
+                trailing = url[-1] + trailing
+                url = url[:-1]
+            if not url:
+                continue
+            rendered.append(text[position:match.start()])
+            rendered.append(
+                url,
+                style=Style(link=url, underline=True),
+            )
+            rendered.append(trailing)
+            position = match.end()
+        rendered.append(text[position:])
+        return rendered
+
+    def on_click(self, event: Click) -> None:
+        """Open the clicked hyperlink when Ctrl or Cmd is held.
+
+        Args:
+            event: The click event; its style carries the link URL when the
+                click landed on a URL span.
+        """
+        url = getattr(event.style, "link", None)
+        if not url or not (event.ctrl or event.meta):
+            return
+        event.stop()
+        webbrowser.open(url)
 
 
 class AgentUnavailableError(RuntimeError):
@@ -842,6 +932,7 @@ __all__ = [
     "ScreenTitle",
     "StatusText",
     "ScrollableTextWindow",
+    "HyperlinkTextWindow",
     "ActionButton",
     "RowClickTable",
     "ContextMenu",

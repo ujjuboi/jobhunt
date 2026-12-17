@@ -2060,7 +2060,15 @@ def load_pr_review_module() -> Any:
     if spec is None or spec.loader is None:
         raise CheckError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Register the module before executing it: dataclasses look themselves up
+    # in ``sys.modules`` to resolve string annotations, and ``pr_review`` uses
+    # ``from __future__ import annotations`` throughout.
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(spec.name, None)
+        raise
     return module
 
 
