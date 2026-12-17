@@ -395,6 +395,50 @@ def test_the_context_menu_stays_inside_the_screen(tmp_path):
     asyncio.run(run())
 
 
+def test_pending_job_opens_with_details_on_resume(tmp_path):
+    """A job id waiting on the app is preselected and shown on the Jobs tab."""
+
+    async def run():
+        app = JobHuntApp()
+        database = JobHuntDB(str(tmp_path / "jobs.db"))
+        _seed_jobs(database, 3)
+        app.database = database
+        async with app.run_test(size=(140, 40)) as pilot:
+            app.selected_job_id = "job-001"
+            app.pending_open_job_id = "job-001"
+            await pilot.click("#jobs_btn")
+            screen = pilot.app.screen
+            assert isinstance(screen, JobsScreen)
+            details = screen.query_one("#job_details")
+            assert await _wait_until(lambda: details.display is True)
+            card = str(details.text)
+            assert "Engineer 1" in card
+            assert "job-001" in card
+            assert app.selected_job_id == "job-001"
+            assert app.pending_open_job_id is None
+
+    asyncio.run(run())
+
+
+def test_open_job_entry_point_shows_details(tmp_path):
+    """open_job selects the job and fills the details pane."""
+
+    async def run():
+        app = JobHuntApp()
+        database = JobHuntDB(str(tmp_path / "jobs.db"))
+        _seed_jobs(database, 3)
+        app.database = database
+        async with app.run_test(size=(140, 40)) as pilot:
+            screen = await _open_jobs_screen(pilot, database)
+            assert screen.open_job("job-002") is True
+            details = screen.query_one("#job_details")
+            assert details.display is True
+            assert "Engineer 2" in str(details.text)
+            assert app.selected_job_id == "job-002"
+
+    asyncio.run(run())
+
+
 def test_fit_screen_shows_the_breakdown_when_a_row_is_clicked(tmp_path):
     """Clicking a fit row renders the score breakdown in the detail pane."""
 

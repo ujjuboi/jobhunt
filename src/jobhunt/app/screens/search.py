@@ -3,7 +3,9 @@ Search screen for the JobHunt TUI.
 
 Config-driven browse: fetches jobs from every enabled source (company-only
 boards via slug, site-wide keyword search for Indeed/LinkedIn), deduplicates
-them, and renders them with live client-side filtering as the user types.
+them, and renders them in a selectable table with live client-side keyword
+and location filtering as the user types. Pressing Enter on a result hands
+the job off to the Jobs screen with its details open.
 """
 import asyncio
 import logging
@@ -19,7 +21,7 @@ from ...config.user_config import (
 )
 from ...db import JobHuntDB
 from ...models import Job
-from ..components import ActionButton, ButtonRow, ScrollableTextWindow, StatusText
+from ..components import ActionButton, ButtonRow, RowClickTable, StatusText
 from .base import BaseScreen
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,7 @@ class SearchScreen(BaseScreen):
         super().__init__(name="search", database=database)
         self.all_jobs: List[Job] = []
         self.search_notes: List[str] = []
+        self.is_loading: bool = False
 
     # ── layout ────────────────────────────────────────────────────────────
 
@@ -47,10 +50,11 @@ class SearchScreen(BaseScreen):
             Static("Enter your search criteria:"),
             ButtonRow(
                 Input(placeholder="Job title, keywords, company...", id="search_input"),
+                Input(placeholder="Location (city, state, or remote)...", id="location_input"),
                 ActionButton("Search / Refresh", id="search_button"),
             ),
             self._status("", id="search_results_title"),
-            ScrollableTextWindow(id="search_results"),
+            RowClickTable(id="search_results"),
             id="search_content"
         )
 
@@ -58,18 +62,32 @@ class SearchScreen(BaseScreen):
 
     def on_mount(self) -> None:
         """Auto-browse the configured sources when the screen mounts."""
+        self._apply_default_filters()
         if not keyword_search_available():
             self._set_status("Search requires Indeed or LinkedIn — enable one in Settings.")
             return
 
         self._set_status("Searching configured sources…")
         self.all_jobs = []
-        self._disable_button(True)
+        self._set_loading(True)
         self._run_worker(
-            self._async_browse,
+            self._async_browse(),
             "search",
             loading_message="Searching configured sources…",
         )
+
+    def _apply_default_filters(self) -> None:
+        """Populate the search inputs from the configured default strings."""
+        config = get_user_config()
+        search_defaults = getattr(config, "search", None)
+        default_query = getattr(search_defaults, "query", "")
+        default_location = getattr(search_defaults, "location", "")
+        if not isinstance(default_query, str):
+            default_query = ""
+        if not isinstance(default_location, str):
+            default_location = ""
+        self.query_one("#search_input", Input).value = default_query
+        self.query_one("#location_input", Input).value = default_location
 
     # ── events ────────────────────────────────────────────────────────────
 
@@ -82,10 +100,10 @@ class SearchScreen(BaseScreen):
         """
         super().on_button_pressed(event)
         if event.button.id == "search_button":
-            self._disable_button(True)
+            self._set_loading(True)
             self._set_status("Refreshing…")
             self._run_worker(
-                self._async_browse,
+                self._async_browse(),
                 "search",
                 loading_message="Refreshing from configured sources…",
             )
@@ -94,28 +112,91 @@ class SearchScreen(BaseScreen):
         """Filter the results as the user types.
 
         Args:
-            event: The input-changed event; only ``search_input`` is
-                handled.
+            event: The input-changed event; ``search_input`` and
+                ``location_input`` both trigger a re-filter.
         """
-        if event.input.id != "search_input":
+        if event.input.id not in ("search_input", "location_input"):
             return
-        self._render_results(event.input.value)
+        query = self.query_one("#search_input", Input).value
+        location = self.query_one("#location_input", Input).value
+        self._render_results(query, location)
+
+    def on_row_click_table_row_clicked(self, event: RowClickTable.RowClicked) -> None:
+        """Move the table cursor to a clicked result row.
+
+        Args:
+            event: The row-clicked event; only rows from the search results
+                table are handled.
+        """
+        if event.table.id != "search_results":
+            return
+        table = self.query_one("#search_results", RowClickTable)
+        table.move_cursor(row=event.row_index)
+
+    def on_data_table_cell_selected(self, event) -> None:
+        """Open the selected result on the Jobs screen when Enter is pressed.
+
+        Args:
+            event: The cell-selected event; its cell key carries the job id.
+        """
+        job_id = event.cell_key.row_key.value
+        self._open_job_in_jobs(job_id)
+
+    def on_data_table_row_selected(self, event) -> None:
+        """Open the selected result on the Jobs screen (row cursor mode).
+
+        Args:
+            event: The row-selected event; its row key carries the job id.
+        """
+        job_id = event.row_key.value
+        self._open_job_in_jobs(job_id)
+
+    def _open_job_in_jobs(self, job_id: Optional[str]) -> None:
+        """Hand a searched job off to the Jobs screen with details open.
+
+        Args:
+            job_id: The id of the job to preselect and open on the Jobs tab.
+        """
+        if not job_id:
+            return
+        self.app.selected_job_id = job_id
+        self.app.pending_open_job_id = job_id
+        self.app.switch_screen("jobs")
 
     # ── browse (network) ──────────────────────────────────────────────────
 
-    async def _async_browse(self) -> None:
-        """Async wrapper: runs blocking browse off the event loop."""
+    async def _async_browse(
+        self,
+        query: Optional[str] = None,
+        location: Optional[str] = None,
+    ) -> None:
+        """Async wrapper: runs blocking browse off the event loop.
+
+        Args:
+            query: Keyword search text; defaults to the current
+                ``#search_input`` value.
+            location: Location filter text; defaults to the current
+                ``#location_input`` value.
+        """
         try:
-            self.all_jobs = await asyncio.to_thread(self._browse)
-            query = self.query_one("#search_input", Input).value
-            self.call_after_refresh(self._render_results, query)
+            if query is None:
+                query = self.query_one("#search_input", Input).value
+            if location is None:
+                location = self.query_one("#location_input", Input).value
+            self.all_jobs = await asyncio.to_thread(self._browse, query, location)
+            self.call_after_refresh(self._render_results, query, location)
         except Exception as error:
             self.call_after_refresh(self._set_status, f"Error: {error}")
         finally:
-            self.call_after_refresh(self._disable_button, False)
+            self.call_after_refresh(self._set_loading, False)
 
-    def _browse(self) -> List[Job]:
+    def _browse(self, query: str = "", location: str = "") -> List[Job]:
         """Blocking config-driven browse, run off the event loop.
+
+        Args:
+            query: Keyword text sent to keyword-search sources and used to
+                narrow board results locally.
+            location: Location text used to narrow fetched results locally.
 
         Returns:
             The deduplicated list of jobs across all enabled sources.
@@ -125,6 +206,8 @@ class SearchScreen(BaseScreen):
         if not config.sources.enabled:
             return []
 
+        query = (query or "").strip()
+        location = (location or "").strip()
         agent = self._require_agent()
 
         self.search_notes = []
@@ -135,7 +218,7 @@ class SearchScreen(BaseScreen):
                 if source.lower() in KEYWORD_SOURCES:
                     source_jobs = agent.run_tool(
                         "search_jobs",
-                        query="",
+                        query=query,
                         source=source,
                         company="",
                         limit=50,
@@ -154,7 +237,7 @@ class SearchScreen(BaseScreen):
                         try:
                             slug_jobs = agent.run_tool(
                                 "search_jobs",
-                                query="",
+                                query=query,
                                 source=source,
                                 company=slug,
                                 limit=50,
@@ -166,6 +249,8 @@ class SearchScreen(BaseScreen):
             except Exception as error:
                 self.search_notes.append(f"{source}: {error}")
 
+        if query or location:
+            all_jobs = self._filter(all_jobs, query, location)
         all_jobs = self._dedupe(all_jobs)
 
         if self.search_notes:
@@ -175,19 +260,49 @@ class SearchScreen(BaseScreen):
 
     # ── filtering & rendering ─────────────────────────────────────────────
 
-    def _render_results(self, query: str) -> None:
-        """Filter ``all_jobs`` by query and update the results area.
+    def _render_results(self, query: str, location: str = "") -> None:
+        """Filter ``all_jobs`` by query and location and update the table.
 
         Args:
-            query: The current filter text (empty shows everything).
+            query: The current keyword filter text (empty shows everything).
+            location: The current location filter text (empty shows all
+                locations).
         """
-        filtered = self._filter(self.all_jobs, query) if query else self.all_jobs
+        query = query or ""
+        location = location or ""
+        filtered = self._filter(self.all_jobs, query, location)
         total = len(self.all_jobs)
-        text = self._build_text(filtered, query, total)
 
-        self.query_one("#search_results", ScrollableTextWindow).text = text
+        table = self.query_one("#search_results", RowClickTable)
+        table.clear(columns=True)
 
-        if query:
+        if not filtered:
+            table.add_column("Message", key="message", width=40)
+            table.add_row("No jobs found.")
+        else:
+            table.add_column("Title", key="title", width=30)
+            table.add_column("Company", key="company", width=20)
+            table.add_column("Location", key="location", width=20)
+            table.add_column("Source", key="source", width=12)
+            table.add_column("Posted", key="posted", width=12)
+            for job_entry in filtered:
+                title = job_entry.title or ""
+                company = job_entry.company or ""
+                posted = job_entry.posted_date
+                if posted is not None and hasattr(posted, "strftime"):
+                    posted_text = posted.strftime("%Y-%m-%d")
+                else:
+                    posted_text = str(posted) if posted else "N/A"
+                table.add_row(
+                    title[:30] + "..." if len(title) > 30 else title,
+                    company[:20] + "..." if len(company) > 20 else company,
+                    job_entry.location or "N/A",
+                    job_entry.source or "N/A",
+                    posted_text,
+                    key=str(job_entry.id) if job_entry.id is not None else None,
+                )
+
+        if query or location:
             self._set_status(
                 f"Narrowed to {len(filtered)} of {total} jobs"
             )
@@ -199,42 +314,61 @@ class SearchScreen(BaseScreen):
                 message += f" ({note_count} note{plural})"
             self._set_status(message)
 
-    def _filter(self, jobs: List[Job], query: str) -> List[Job]:
-        """Return only the jobs matching the query.
+    def _filter(
+        self,
+        jobs: List[Job],
+        query: str,
+        location: str = "",
+    ) -> List[Job]:
+        """Return only the jobs matching the query and location.
 
         Args:
             jobs: The full job list to filter.
-            query: The lower-cased search text.
+            query: The keyword filter text.
+            location: The location filter text.
 
         Returns:
-            The subset of ``jobs`` whose key fields contain the query.
+            The subset of ``jobs`` whose key fields contain the query and
+            whose location contains the location text.
         """
-        lower_query = query.lower()
+        lower_query = (query or "").lower().strip()
+        lower_location = (location or "").lower().strip()
         return [
             job_entry for job_entry in jobs
-            if self._matches(job_entry, lower_query)
+            if self._matches(job_entry, lower_query, lower_location)
         ]
 
     @staticmethod
-    def _matches(job: Job, lower_query: str) -> bool:
+    def _matches(
+        job: Job,
+        lower_query: str,
+        lower_location: str = "",
+    ) -> bool:
         """Case-insensitive substring check across key fields.
 
         Args:
             job: The job to test.
-            lower_query: The lower-cased search text.
+            lower_query: The lower-cased keyword filter text.
+            lower_location: The lower-cased location filter text.
 
         Returns:
-            True when the query appears in the job's title, company,
-            location, description, or tags.
+            True when the job matches both the keyword query and the
+            location filter (empty filters match everything).
         """
-        haystack = " ".join([
-            job.title or "",
-            job.company or "",
-            job.location or "",
-            job.description or "",
-            " ".join(job.tags) if job.tags else "",
-        ]).lower()
-        return lower_query in haystack
+        if lower_query:
+            haystack = " ".join([
+                job.title or "",
+                job.company or "",
+                job.location or "",
+                job.description or "",
+                " ".join(job.tags) if job.tags else "",
+            ]).lower()
+            if lower_query not in haystack:
+                return False
+        if lower_location:
+            if lower_location not in (job.location or "").lower():
+                return False
+        return True
 
     @staticmethod
     def _dedupe(jobs: List[Job]) -> List[Job]:
@@ -258,50 +392,25 @@ class SearchScreen(BaseScreen):
                 deduplicated.append(job_entry)
         return deduplicated
 
-    # ── display helpers ───────────────────────────────────────────────────
-
-    def _build_text(self, jobs: List[Job], query: str, total: int) -> str:
-        """Render the filtered jobs as display text.
+    def _set_loading(self, is_loading: bool) -> None:
+        """Toggle the loading state for both inputs and the search button.
 
         Args:
-            jobs: The jobs to display after filtering.
-            query: The active filter text.
-            total: The unfiltered job count.
-
-        Returns:
-            A human-readable listing of the matching jobs.
+            is_loading: True to disable the controls while a search runs,
+                False to re-enable them.
         """
-        lines: List[str] = []
-
-        if query:
-            lines.append(f"Results for: {query}\n")
-        else:
-            lines.append("All jobs from configured sources\n")
-
-        if jobs:
-            for index, job_entry in enumerate(jobs, 1):
-                tag = f" [{job_entry.source}]" if job_entry.source else ""
-                lines.append(f"{index}. {job_entry.title} at {job_entry.company}{tag}")
-                lines.append(f"   Location: {job_entry.location or 'N/A'}")
-                lines.append(f"   URL: {job_entry.url or 'N/A'}")
-                lines.append(f"   Posted: {job_entry.posted_date or 'N/A'}\n")
-        else:
-            lines.append("No jobs found.\n")
-
-        if self.search_notes:
-            lines.append("Notes:")
-            for note in self.search_notes:
-                lines.append(f"  - {note}")
-
-        return "\n".join(lines)
+        self.is_loading = is_loading
+        self.query_one("#search_button", Button).disabled = is_loading
+        self.query_one("#search_input", Input).disabled = is_loading
+        self.query_one("#location_input", Input).disabled = is_loading
 
     def _disable_button(self, disabled: bool) -> None:
-        """Enable or disable the search button.
+        """Backwards-compatible alias for :meth:`_set_loading`.
 
         Args:
-            disabled: True to disable the button, False to re-enable it.
+            disabled: True to disable the controls, False to re-enable them.
         """
-        self.query_one("#search_button", Button).disabled = disabled
+        self._set_loading(disabled)
 
     def _set_status(self, message: str) -> None:
         """Update the status line under the results window.

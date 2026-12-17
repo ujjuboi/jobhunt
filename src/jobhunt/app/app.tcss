@@ -66,7 +66,7 @@
 /* The jobs and fit tables flex instead of growing to their full row count,
    so the panes below them (the job details card, the fit breakdown) stay
    on screen instead of being clipped by the content container. */
-#jobs_table, #fit_table {
+#jobs_table, #fit_table, #search_results {
     height: 1fr;
     min-height: 4;
 }
@@ -209,4 +209,50 @@ HeaderIcon {
 #log_lines {
     height: 1fr;
     background: $surface;
+}
+
+/* Settings stacks several sections with labels and inputs, so let each
+   section grow to fit its contents and scroll the form while keeping the
+   action buttons and status fixed at the bottom. */
+#settings_content {
+    padding: 0 1 1 1;
+}
+
+#settings_scroll {
+    height: 1fr;
+    padding: 0 1;
+}
+
+#settings_scroll > Vertical {
+    height: auto;
+    padding: 0 1 1 1;
+    margin-bottom: 1;
+}
+
+#settings_content .section_title {
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+#settings_scroll Input,
+#settings_scroll Select {
+    margin-bottom: 1;
+}
+
+#search_defaults_row {
+    height: auto;
+}
+
+#search_defaults_row > .settings_field {
+    height: auto;
+    width: 1fr;
+    margin-right: 1;
+}
+
+#search_defaults_row > .settings_field:last-child {
+    margin-right: 0;
+}
+
+#settings_content > ButtonRow {
+    margin-top: 0;
 }

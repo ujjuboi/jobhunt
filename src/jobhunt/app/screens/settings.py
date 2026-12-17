@@ -16,8 +16,8 @@ import logging
 import os
 from typing import Optional
 
-from textual.containers import Container, Horizontal, Vertical
-from textual.widgets import Button, SelectionList, Select, Static, TextArea
+from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.widgets import Button, Input, SelectionList, Select, Static, TextArea
 
 from ...config import get_omlx_settings
 from ...config.user_config import (
@@ -63,55 +63,77 @@ class SettingsScreen(BaseScreen):
         """
         return Container(
             self._title("Settings", id="settings_title"),
-            Vertical(
-                Static("oMLX Configuration:", classes="section_title"),
-                Static(id="base_url"),
-                Static("API Key: [hidden]", id="api_key"),
-                id="omlx_block",
-            ),
-            Vertical(
-                Static("Application Settings:", classes="section_title"),
-                Horizontal(
-                    Vertical(
-                        Static("Enabled sources:"),
-                        SelectionList(
-                            *[(source, source) for source in ALLOWED_SOURCES],
-                            id="sources_select",
-                        ),
-                        id="sources_column",
-                    ),
-                    Vertical(
-                        Static("Chat model:"),
-                        Select(
-                            [(DEFAULT_CHAT_MODEL, DEFAULT_CHAT_MODEL)],
-                            id="model_select",
-                        ),
-                        Static("Scoring mode:"),
-                        Select(
-                            options=[
-                                ("Hybrid (embedding + LLM confirm)", "hybrid"),
-                                ("Embedding only", "embedding"),
-                                ("LLM only", "llm"),
-                            ],
-                            id="score_mode_select",
-                            value="hybrid",
-                        ),
-                        id="model_column",
-                    ),
-                    id="settings_columns",
+            VerticalScroll(
+                Vertical(
+                    Static("oMLX Configuration:", classes="section_title"),
+                    Static(id="base_url"),
+                    Static("API Key: [hidden]", id="api_key"),
+                    id="omlx_block",
                 ),
-                id="app_settings_block",
-            ),
-            Vertical(
-                Static("LinkedIn login:", classes="section_title"),
-                Static("Sign in through the browser once; the session is reused from cache."),
-                self._status("", id="linkedin_status"),
-                id="linkedin_block",
-            ),
-            Vertical(
-                Static("System prompt (shown on the Chat screen):", classes="section_title"),
-                TextArea(id="system_prompt", show_line_numbers=False),
-                id="prompt_block",
+                Vertical(
+                    Static("Application Settings:", classes="section_title"),
+                    Horizontal(
+                        Vertical(
+                            Static("Enabled sources:"),
+                            SelectionList(
+                                *[(source, source) for source in ALLOWED_SOURCES],
+                                id="sources_select",
+                            ),
+                            id="sources_column",
+                        ),
+                        Vertical(
+                            Static("Chat model:"),
+                            Select(
+                                [(DEFAULT_CHAT_MODEL, DEFAULT_CHAT_MODEL)],
+                                id="model_select",
+                            ),
+                            Static("Scoring mode:"),
+                            Select(
+                                options=[
+                                    ("Hybrid (embedding + LLM confirm)", "hybrid"),
+                                    ("Embedding only", "embedding"),
+                                    ("LLM only", "llm"),
+                                ],
+                                id="score_mode_select",
+                                value="hybrid",
+                            ),
+                            id="model_column",
+                        ),
+                        id="settings_columns",
+                    ),
+                    Horizontal(
+                        Vertical(
+                            Static("Default search string:"),
+                            Input(
+                                placeholder="e.g. software engineer",
+                                id="default_search_input",
+                            ),
+                            classes="settings_field",
+                        ),
+                        Vertical(
+                            Static("Default search location:"),
+                            Input(
+                                placeholder="e.g. remote",
+                                id="default_location_input",
+                            ),
+                            classes="settings_field",
+                        ),
+                        id="search_defaults_row",
+                    ),
+                    id="app_settings_block",
+                ),
+                Vertical(
+                    Static("LinkedIn login:", classes="section_title"),
+                    Static("Sign in through the browser once; the session is reused from cache."),
+                    self._status("", id="linkedin_status"),
+                    id="linkedin_block",
+                ),
+                Vertical(
+                    Static("System prompt (shown on the Chat screen):", classes="section_title"),
+                    TextArea(id="system_prompt", show_line_numbers=False),
+                    id="prompt_block",
+                ),
+                id="settings_scroll",
             ),
             ButtonRow(
                 ActionButton("Login to LinkedIn", id="linkedin_login_btn"),
@@ -136,6 +158,8 @@ class SettingsScreen(BaseScreen):
                 sources_select.select(normalized)
 
         self._seed_model_select(config.model.chat)
+        self.query_one("#default_search_input", Input).value = config.search.query
+        self.query_one("#default_location_input", Input).value = config.search.location
         self.query_one("#score_mode_select", Select).value = config.scoring.mode
         self.query_one("#system_prompt", TextArea).text = config.prompts.system
         self._toggle_linkedin_block()
@@ -482,6 +506,8 @@ class SettingsScreen(BaseScreen):
 
         selected_model = self.query_one("#model_select", Select).value
         model = selected_model if isinstance(selected_model, str) else ""
+        default_search = self.query_one("#default_search_input", Input).value.strip()
+        default_location = self.query_one("#default_location_input", Input).value.strip()
         mode = str(self.query_one("#score_mode_select", Select).value)
         system_prompt = self.query_one("#system_prompt", TextArea).text
 
@@ -492,6 +518,8 @@ class SettingsScreen(BaseScreen):
             config.sources.enabled = sources
         else:
             notes.append("no sources selected, kept the previous list")
+        config.search.query = default_search
+        config.search.location = default_location
         if model:
             config.model.chat = model
         config.scoring.mode = mode
