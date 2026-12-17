@@ -125,8 +125,8 @@ def test_settings_saves_user_config(monkeypatch):
 
     asyncio.run(run())
 
-    cfg = captured["config"]
-    assert cfg.sources.enabled == ["greenhouse", "linkedin"]
+    saved_config = captured["config"]
+    assert saved_config.sources.enabled == ["greenhouse", "linkedin"]
 
 
 def test_linkedin_block_toggles_with_sources(monkeypatch):
@@ -331,13 +331,13 @@ def test_settings_save_writes_user_config(monkeypatch):
 
     asyncio.run(run())
 
-    cfg = captured["config"]
-    assert isinstance(cfg, UserConfig)
-    assert cfg.sources.enabled == ["greenhouse", "ashby"]
-    assert cfg.model.chat == "qwen3-32b"
-    assert cfg.model.embedding == DEFAULT_EMBEDDING_MODEL
-    assert cfg.scoring.mode == "llm"
-    assert cfg.prompts.system == "Be concise."
+    saved_config = captured["config"]
+    assert isinstance(saved_config, UserConfig)
+    assert saved_config.sources.enabled == ["greenhouse", "ashby"]
+    assert saved_config.model.chat == "qwen3-32b"
+    assert saved_config.model.embedding == DEFAULT_EMBEDDING_MODEL
+    assert saved_config.scoring.mode == "llm"
+    assert saved_config.prompts.system == "Be concise."
 
 
 def test_model_select_prefills_from_catalog(monkeypatch):
@@ -506,8 +506,8 @@ def test_save_without_sources_keeps_previous_with_note(monkeypatch):
 
     asyncio.run(run())
 
-    cfg = captured["config"]
-    assert cfg.sources.enabled == ["greenhouse", "lever", "ashby"]
+    saved_config = captured["config"]
+    assert saved_config.sources.enabled == ["greenhouse", "lever", "ashby"]
 
 
 def test_linkedin_status_shows_not_signed_in(monkeypatch):
