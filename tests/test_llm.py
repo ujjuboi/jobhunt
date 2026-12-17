@@ -182,3 +182,40 @@ def test_default_model_falls_back_to_builtin(monkeypatch):
     monkeypatch.setattr("jobhunt.config.user_config.get_user_config", get_default_user_config)
     assert llm.get_default_model("chat") == llm.DEFAULT_CHAT_MODEL
     assert llm.get_default_model("embedding") == llm.DEFAULT_EMBEDDING_MODEL
+
+
+class FakeModelsEndpoint:
+    """Stand-in for the OpenAI client's ``models`` namespace."""
+
+    def __init__(self, model_ids):
+        self._model_ids = model_ids
+
+    def list(self):
+        return SimpleNamespace(data=[SimpleNamespace(id=m) for m in self._model_ids])
+
+
+def test_list_available_models_returns_sorted_ids(monkeypatch):
+    seen_kwargs = {}
+
+    def fake_build_client(**kwargs):
+        seen_kwargs.update(kwargs)
+        return SimpleNamespace(models=FakeModelsEndpoint(["zulu-model", "alpha-model"]))
+
+    monkeypatch.setattr(llm, "_build_client", fake_build_client)
+    assert llm.list_available_models() == ["alpha-model", "zulu-model"]
+    # The catalog lookup is a fast, single-attempt request.
+    assert seen_kwargs == {
+        "max_retries": 0,
+        "timeout": llm.MODEL_CATALOG_TIMEOUT_SECONDS,
+    }
+
+
+def test_list_available_models_propagates_errors(monkeypatch):
+    """Connection/auth failures must reach the caller for a graceful message."""
+
+    def unreachable(**kwargs):
+        raise ConnectionError("connection refused")
+
+    monkeypatch.setattr(llm, "_build_client", unreachable)
+    with pytest.raises(ConnectionError):
+        llm.list_available_models()

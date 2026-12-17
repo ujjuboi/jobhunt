@@ -224,14 +224,26 @@ Configuration UI for sources, models, scoring, and system prompts.
 |---|---|---|
 | `#base_url` | Static | oMLX endpoint display (read-only) |
 | `#api_key` | Static | API key display (masked, read-only) |
-| `#sources_input` | Input | Comma-separated enabled source names |
-| `#model_input` | Input | Chat model override |
+| `#sources_select` | SelectionList | Multi-select over the known sources (checked from config) |
+| `#embedding_model_select` | Select | Embedding model; populated from the oMLX catalog on mount |
+| `#model_select` | Select | Chat model; populated from the oMLX catalog on mount |
 | `#score_mode_select` | Select | Scoring mode: hybrid/embedding/llm |
 | `#system_prompt` | TextArea | System prompt for the agent |
 | `#linkedin_login_btn` | Button | Initiate LinkedIn browser login |
 | `#save_config_btn` | Button | Save TOML config |
 | `#settings_status` | StatusText | Status messages |
 | `#linkedin_status` | StatusText | LinkedIn login status |
+
+**Model catalog:** on mount the screen queries the oMLX models endpoint in the
+background (worker pattern) to populate `#embedding_model_select` and
+`#model_select`, preselecting the saved models. When the server is unreachable
+both selectors fall back to the configured models (plus the builtin defaults)
+with a status note; a saved model missing from the catalog stays selectable in
+its selector. A failed fetch is retried when the tab is revisited.
+
+**Sources:** every checkbox offered is a valid source by construction
+(`ALLOWED_SOURCES`); saving with nothing checked keeps the previously saved
+list and says so in the status line.
 
 **Config save:** writes TOML to `~/.config/jobhunt/config.toml` (or `JOBHUNT_CONFIG`
 override path). Updates sources, companies, prompts, model, scoring mode.

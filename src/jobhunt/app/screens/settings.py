@@ -1,10 +1,16 @@
 """
 Settings screen for the JobHunt TUI.
 
-Edits the user configuration (enabled sources, chat model, scoring mode,
-system prompt), shows the oMLX endpoint, and provides the one-time LinkedIn
-browser login flow. The LinkedIn block reports the current sign-in state:
-signed out, or signed in as the resolved account email.
+Edits the user configuration (enabled sources, chat and embedding models,
+scoring mode, system prompt), shows the oMLX endpoint, and provides the
+one-time LinkedIn browser login flow. The LinkedIn block reports the
+current sign-in state: signed out, or signed in as the resolved account
+email.
+
+The enabled sources are a multi-select over the known sources and the chat
+and embedding models are selectors backed by the oMLX model catalog
+(fetched in the background on mount); when the catalog cannot be reached
+the selectors fall back to the configured models so saving keeps working.
 """
 import asyncio
 import logging
@@ -12,7 +18,7 @@ import os
 from typing import Optional
 
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, Input, Select, Static, TextArea
+from textual.widgets import Button, Input, SelectionList, Select, Static, TextArea
 
 from ...config import get_omlx_settings
 from ...config.user_config import (
@@ -21,6 +27,11 @@ from ...config.user_config import (
     load_user_config,
     save_user_config,
 )
+from ...llm import (
+    DEFAULT_CHAT_MODEL,
+    DEFAULT_EMBEDDING_MODEL,
+    list_available_models,
+)
 from ..components import ActionButton, ButtonRow, StatusText
 from .base import BaseScreen
 
@@ -28,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 
 class SettingsScreen(BaseScreen):
-    """Settings screen for configuration (sources, model, scoring)."""
+    """Settings screen for configuration (sources, models, scoring)."""
 
     def __init__(self, database=None) -> None:
         super().__init__(name="settings", database=database)
@@ -37,14 +48,23 @@ class SettingsScreen(BaseScreen):
         #: retried on every resume, and a freshly saved session (a new
         #: login) invalidates the cache.
         self._linkedin_resolution: Optional[tuple[float, Optional[str]]] = None
+        #: Base URL of the configured oMLX endpoint (recorded on mount, used
+        #: in the "oMLX unreachable" status message).
+        self._omlx_base_url: str = ""
+        #: Whether the oMLX model catalog has been loaded at least once; a
+        #: failed fetch is retried when the screen is resumed.
+        self._model_catalog_loaded: bool = False
+        #: Whether the user has saved (and therefore owns the status line);
+        #: a late catalog result must not overwrite the save outcome.
+        self._save_status_written: bool = False
 
     def _get_content(self):
         """Compose the settings body.
 
         Returns:
-            A container with the oMLX block, application settings, LinkedIn
-            login block, system prompt editor, save button, and status line
-            (ids preserved for compatibility).
+            A container with the oMLX block, application settings (sources
+            multi-select beside the model/scoring selectors), LinkedIn login
+            block, system prompt editor, save button, and status line.
         """
         return Container(
             self._title("Settings", id="settings_title"),
@@ -57,8 +77,40 @@ class SettingsScreen(BaseScreen):
                 ),
                 Vertical(
                     Static("Application Settings:", classes="section_title"),
-                    Static("Enabled sources (comma-separated):"),
-                    Input(placeholder="greenhouse, lever, ashby", id="sources_input"),
+                    Horizontal(
+                        Vertical(
+                            Static("Enabled sources:"),
+                            SelectionList(
+                                *[(source, source) for source in ALLOWED_SOURCES],
+                                id="sources_select",
+                            ),
+                            id="sources_column",
+                        ),
+                        Vertical(
+                            Static("Embedding model:"),
+                            Select(
+                                [(DEFAULT_EMBEDDING_MODEL, DEFAULT_EMBEDDING_MODEL)],
+                                id="embedding_model_select",
+                            ),
+                            Static("Chat model:"),
+                            Select(
+                                [(DEFAULT_CHAT_MODEL, DEFAULT_CHAT_MODEL)],
+                                id="model_select",
+                            ),
+                            Static("Scoring mode:"),
+                            Select(
+                                options=[
+                                    ("Hybrid (embedding + LLM confirm)", "hybrid"),
+                                    ("Embedding only", "embedding"),
+                                    ("LLM only", "llm"),
+                                ],
+                                id="score_mode_select",
+                                value="hybrid",
+                            ),
+                            id="model_column",
+                        ),
+                        id="settings_columns",
+                    ),
                     Horizontal(
                         Vertical(
                             Static("Default search string:"),
@@ -77,18 +129,6 @@ class SettingsScreen(BaseScreen):
                             classes="settings_field",
                         ),
                         id="search_defaults_row",
-                    ),
-                    Static("Chat model:"),
-                    Input(placeholder="gemma-4-e4b-bf16", id="model_input"),
-                    Static("Scoring mode:"),
-                    Select(
-                        options=[
-                            ("Hybrid (embedding + LLM confirm)", "hybrid"),
-                            ("Embedding only", "embedding"),
-                            ("LLM only", "llm"),
-                        ],
-                        id="score_mode_select",
-                        value="hybrid",
                     ),
                     id="app_settings_block",
                 ),
@@ -116,39 +156,56 @@ class SettingsScreen(BaseScreen):
     def on_mount(self) -> None:
         """Populate the form from the current oMLX and user config."""
         settings = get_omlx_settings()
+        self._omlx_base_url = settings.base_url
         self.query_one("#base_url", Static).update(f"Base URL: {settings.base_url}")
 
         config = load_user_config()
 
-        sources = self.query_one("#sources_input", Input)
-        sources.value = ", ".join(config.sources.enabled)
+        sources_select = self.query_one("#sources_select", SelectionList)
+        for source in config.sources.enabled:
+            normalized = source.lower()
+            if normalized in ALLOWED_SOURCES:
+                sources_select.select(normalized)
 
+        self._seed_model_select(
+            "#embedding_model_select",
+            config.model.embedding,
+            DEFAULT_EMBEDDING_MODEL,
+        )
+        self._seed_model_select(
+            "#model_select",
+            config.model.chat,
+            DEFAULT_CHAT_MODEL,
+        )
         self.query_one("#default_search_input", Input).value = config.search.query
         self.query_one("#default_location_input", Input).value = config.search.location
-        self.query_one("#model_input", Input).value = config.model.chat
         self.query_one("#score_mode_select", Select).value = config.scoring.mode
         self.query_one("#system_prompt", TextArea).text = config.prompts.system
         self._toggle_linkedin_block()
+        self._load_model_catalog()
 
-    def on_input_changed(self, event: Input.Changed) -> None:
-        """Show/hide the LinkedIn login block based on the enabled sources.
+    def on_selection_list_selected_changed(
+        self, event: SelectionList.SelectedChanged
+    ) -> None:
+        """Show/hide the LinkedIn login block when the checked sources change.
 
         Args:
-            event: The input-changed event; only ``sources_input`` is
-                handled.
+            event: The selection-changed message from the sources selection
+                list (the only :class:`SelectionList` on this screen).
         """
-        if event.input.id == "sources_input":
-            self._toggle_linkedin_block()
+        self._toggle_linkedin_block()
 
     def _toggle_linkedin_block(self) -> None:
         """Display the LinkedIn login block only when linkedin is a source.
 
-        Also disables the login button while the block is hidden, so the
-        login flow (whose status lives inside the hidden block) can never
-        be started without visible feedback.
+        Reads the checked sources from the selection list, so the visibility
+        keys off the selected values rather than free text. Also disables the
+        login button while the block is hidden, so the login flow (whose
+        status lives inside the hidden block) can never be started without
+        visible feedback.
         """
-        sources_value = self.query_one("#sources_input", Input).value.lower()
-        show = "linkedin" in sources_value
+        selected = set(self.query_one("#sources_select", SelectionList).selected)
+        show = "linkedin" in selected
         self.query_one("#linkedin_block").display = "block" if show else "none"
         self.query_one("#linkedin_login_btn", Button).disabled = not show
         if show:
@@ -172,10 +229,157 @@ class SettingsScreen(BaseScreen):
         status.set_message(message)
 
     def on_screen_resume(self) -> None:
-        """Re-apply the nav highlight and refresh the sign-in state on return."""
+        """Re-apply the nav highlight, refresh the sign-in state, and retry
+        the model catalog when an earlier fetch failed."""
         super().on_screen_resume()
-        if self.is_mounted and self.query_one("#linkedin_block").display:
+        if not self.is_mounted:
+            return
+        if self.query_one("#linkedin_block").display:
             self._refresh_linkedin_status()
+        if not self._model_catalog_loaded:
+            self._load_model_catalog()
+
+    # ------------------------------------------------------------------
+    # Model catalog
+    # ------------------------------------------------------------------
+
+    def _seed_model_select(
+        self,
+        selector_id: str,
+        saved_model: str,
+        default_model: str,
+    ) -> None:
+        """Offer the saved model (plus the builtin default) in a selector.
+
+        This is the pre-catalog state: if the oMLX fetch fails the selector
+        keeps these options, so the saved model always stays selectable.
+
+        Args:
+            selector_id: The model selector widget id.
+            saved_model: The currently configured model id; blank values fall
+                back to the builtin default so the selector is never empty.
+            default_model: The builtin default for this selector.
+        """
+        resolved = (saved_model or "").strip() or default_model
+        options = [(resolved, resolved)]
+        if default_model != resolved:
+            options.append((default_model, default_model))
+        model_select = self.query_one(selector_id, Select)
+        model_select.set_options(options)
+        model_select.value = resolved
+
+    def _load_model_catalog(self) -> None:
+        """Fetch the oMLX model catalog in the background.
+
+        Skipped while a fetch is already running. The saved model stays in
+        the selector options either way (see :meth:`_seed_model_select`), so
+        a failed fetch never locks the user out of their current setting.
+        """
+        if self._is_busy("model-catalog"):
+            return
+        self._run_worker(
+            self._async_model_catalog,
+            "model-catalog",
+            loading_message="Loading oMLX model catalog…",
+        )
+
+    async def _async_model_catalog(self) -> None:
+        """Query the oMLX models endpoint off the event loop."""
+        try:
+            models = await asyncio.to_thread(list_available_models)
+        except Exception as error:
+            logger.warning("Could not load the oMLX model catalog: %s", error)
+            self.call_after_refresh(self._model_catalog_failed)
+            return
+        self.call_after_refresh(self._apply_model_catalog, models)
+
+    def _populate_model_select(
+        self,
+        selector_id: str,
+        models: list[str],
+        fallback_model: str,
+    ) -> str:
+        """Refill one model selector from the catalog, keeping its selection.
+
+        Args:
+            selector_id: The model selector widget id.
+            models: The model ids reported by the oMLX endpoint.
+            fallback_model: Builtin default used when the selector is blank
+                and the catalog is empty.
+
+        Returns:
+            The model id selected after the refill.
+        """
+        model_select = self.query_one(selector_id, Select)
+        selected_value = model_select.value
+        saved_model = selected_value if isinstance(selected_value, str) else ""
+        options = [(model_id, model_id) for model_id in models]
+        if saved_model and saved_model not in models:
+            options.append((saved_model, saved_model))
+        if not options:
+            saved_model = fallback_model
+            options = [(fallback_model, fallback_model)]
+        model_select.set_options(options)
+        model_select.value = saved_model
+        return saved_model
+
+    def _apply_model_catalog(self, models: list[str]) -> None:
+        """Refill the embedding and chat model selectors from the catalog.
+
+        Each saved model is kept selectable even when the catalog omits it
+        (``/v1/models`` may lag behind or omit models), and the status line
+        reports the outcome.
+
+        Args:
+            models: The model ids reported by the oMLX endpoint.
+        """
+        embedding_model = self._populate_model_select(
+            "#embedding_model_select",
+            models,
+            DEFAULT_EMBEDDING_MODEL,
+        )
+        chat_model = self._populate_model_select(
+            "#model_select",
+            models,
+            DEFAULT_CHAT_MODEL,
+        )
+        self._model_catalog_loaded = True
+
+        if self._save_status_written:
+            return
+        status = self.query_one("#settings_status", StatusText)
+        missing = []
+        if embedding_model not in models:
+            missing.append(("embedding", embedding_model))
+        if chat_model not in models:
+            missing.append(("chat", chat_model))
+        if not models:
+            status.set_message(
+                "oMLX listed no models — keeping the configured models selectable."
+            )
+        elif missing:
+            details = ", ".join(
+                f"{role} '{model_id}'" for role, model_id in missing
+            )
+            status.set_message(
+                f"oMLX does not list the saved {details} — keeping them selectable."
+            )
+        else:
+            status.set_message(f"Loaded {len(models)} models from oMLX.")
+
+    def _model_catalog_failed(self) -> None:
+        """Report an unreachable oMLX endpoint and keep the seeded options.
+
+        The selector keeps offering the saved model (and the builtin default)
+        so saving still works; the real cause is logged, never dumped into
+        the UI. The fetch is retried when the screen is resumed.
+        """
+        if self._save_status_written:
+            return
+        self.query_one("#settings_status", StatusText).set_message(
+            f"Could not reach oMLX at {self._omlx_base_url} — "
+            "showing the configured model only."
+        )
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Handle the Save Config and LinkedIn login buttons.
@@ -358,33 +562,56 @@ class SettingsScreen(BaseScreen):
         """Validate the form and write it to the user config TOML."""
         status = self.query_one("#settings_status", StatusText)
 
-        def _clean(value: str) -> str:
-            return ",".join(piece.strip() for piece in value.split(",") if piece.strip())
+        selected = set(self.query_one("#sources_select", SelectionList).selected)
+        sources = [source for source in ALLOWED_SOURCES if source in selected]
 
-        sources_raw = _clean(self.query_one("#sources_input", Input).value)
-        sources = []
-        for source_name in sources_raw.split(","):
-            source_name = source_name.strip().lower()
-            if source_name in ALLOWED_SOURCES and source_name not in sources:
-                sources.append(source_name)
-
+        selected_model = self.query_one("#model_select", Select).value
+        model = selected_model if isinstance(selected_model, str) else ""
+        selected_embedding = self.query_one("#embedding_model_select", Select).value
+        embedding_model = (
+            selected_embedding if isinstance(selected_embedding, str) else ""
+        )
         default_search = self.query_one("#default_search_input", Input).value.strip()
         default_location = self.query_one("#default_location_input", Input).value.strip()
-        model = self.query_one("#model_input", Input).value.strip()
         mode = str(self.query_one("#score_mode_select", Select).value)
         system_prompt = self.query_one("#system_prompt", TextArea).text
 
         config: UserConfig = load_user_config()
-        config.sources.enabled = sources or config.sources.enabled
+        notes = []
+        kept_previous_sources = not sources
+        if sources:
+            config.sources.enabled = sources
+        else:
+            notes.append("no sources selected, kept the previous list")
         config.search.query = default_search
         config.search.location = default_location
         if model:
             config.model.chat = model
+        if embedding_model:
+            config.model.embedding = embedding_model
         config.scoring.mode = mode
         config.prompts.system = system_prompt
 
+        self._save_status_written = True
         try:
             path = save_user_config(config)
-            status.set_message(f"Saved config to {path}")
+            if kept_previous_sources:
+                self._restore_sources_selection(config.sources.enabled)
+            message = f"Saved config to {path}"
+            if notes:
+                message += f" ({'; '.join(notes)})"
+            status.set_message(message)
         except Exception as error:
             status.set_message(f"Failed to save config: {error}")
+
+    def _restore_sources_selection(self, enabled_sources: list[str]) -> None:
+        """Re-check the kept sources so the UI matches the saved config.
+
+        Args:
+            enabled_sources: The source names persisted to the config file.
+        """
+        sources_select = self.query_one("#sources_select", SelectionList)
+        for source in enabled_sources:
+            normalized = source.lower()
+            if normalized in ALLOWED_SOURCES:
+                sources_select.select(normalized)
