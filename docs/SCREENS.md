@@ -192,15 +192,19 @@ Streaming chat transcript with the JobHunt agent.
 
 | Widget ID | Type | Purpose |
 |---|---|---|
+| `#chat_job_select` | Select | Choose a saved job as job context (blank detaches) |
 | `#chat_resume_select` | Select | Choose a DOCX resume as candidate context (blank detaches) |
 | `#chat_messages` | RichLog | Chat transcript (agent replies rendered from Markdown) |
 | `#chat_input` | Input | User message |
-| `#send_button` | Button | Send message |
+| `#chat_loading` | LoadingIndicator | Spinner shown while the agent is generating |
+| `#send_button` | Button | Send message (disabled while generating) |
 | `#stop_button` | Button | Stop the in-flight reply |
 
 **Streaming:** checks `hasattr(agent, "chat_stream")`. If available, streams text deltas
 incrementally into the transcript via an `asyncio.Queue`. Falls back to non-streaming
-(blocking) when streaming is unavailable.
+(blocking) when streaming is unavailable. While a reply is in flight, `#chat_loading` is
+shown, `#send_button` is disabled, and `#stop_button` is enabled; all revert when the reply
+finishes, errors, or is stopped.
 
 **Resume context:** `#chat_resume_select` is populated from
 `ResumeManager.list_available_resumes()`. Selecting a resume parses its profile and
@@ -223,12 +227,16 @@ the model's context on subsequent turns).
 **Busy guard:** prevents double-sends. A new message is not sent while the agent is still
 responding.
 
-**Job context:** the Jobs screen can hand a job over with "Chat About This Job". The job
-is appended to the conversation as a `system` message (title, company, location, posting
-date, id, URL, and a description truncated to 4,000 characters), echoed in the transcript
-as a "Job context" line, and the input is pre-filled with the starter question
-"What should I know about this job?". The context is applied even when the Chat screen
-has not been opened yet: it is held until the screen is mounted.
+**Job context:** the Jobs screen can hand a job over with "Chat About This Job", or a
+saved job can be picked from `#chat_job_select` (populated from `database.get_jobs()` and
+refreshed whenever the Chat screen is shown). Selecting a job or handing one over appends
+the job to the conversation as a `system` message (title, company, location, posting date,
+id, URL, and a description truncated to 4,000 characters), echoes it in the transcript as
+a "Job context" line, and pre-fills the input with the starter question "What should I
+know about this job?". Selecting another job replaces the system message and updates the
+transcript echo in place; choosing the blank option detaches the job context. The context
+is applied even when the Chat screen has not been opened yet: it is held until the screen
+is mounted.
 
 ---
 

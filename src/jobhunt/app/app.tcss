@@ -257,17 +257,25 @@ HeaderIcon {
     margin-top: 0;
 }
 
-/* Resume-context selector row above the chat transcript. */
-#chat_resume_row {
+/* Job/resume-context selector rows above the chat transcript. */
+#chat_job_row, #chat_resume_row {
     height: auto;
 }
 
-#chat_resume_label {
+#chat_job_label, #chat_resume_label {
     width: auto;
     padding: 1 1 0 1;
     color: $text-muted;
 }
 
-#chat_resume_row > Select {
+#chat_job_row > Select, #chat_resume_row > Select {
     width: 1fr;
+}
+
+/* Chat generation spinner shown beside the input while the agent replies. */
+#chat_loading {
+    display: none;
+    width: 3;
+    height: 1;
+    min-height: 1;
 }

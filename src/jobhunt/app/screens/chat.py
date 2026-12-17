@@ -19,7 +19,7 @@ from rich.markdown import Markdown
 from rich.segment import Segment
 from rich.text import Text
 from textual.containers import Container, Horizontal
-from textual.widgets import Button, Input, RichLog, Select, Static
+from textual.widgets import Button, Input, LoadingIndicator, RichLog, Select, Static
 
 from ...config import get_user_config
 from ...db import JobHuntDB
@@ -265,7 +265,13 @@ class ChatScreen(BaseScreen):
         self.messages: List[Dict[str, str]] = [self._base_system_message]
         self._transcript_entries: List[_TranscriptEntry] = []
         self._generation_stop: threading.Event | None = None
+        self._is_loading = False
         self._pending_job_context: Job | None = None
+        self._job_context_message: Dict[str, str] | None = None
+        self._job_context_entry: _TranscriptEntry | None = None
+        self._jobs_by_id: Dict[str, Job] = {}
+        self._job_option_ids: set[str] = set()
+        self._selected_job_context_id: str | None = None
         self.resume_manager: ResumeManager | None = None
         self._selected_resume: str | None = None
         self._resume_context_message: Dict[str, str] | None = None
@@ -275,6 +281,11 @@ class ChatScreen(BaseScreen):
     def transcript(self) -> str:
         """The transcript as plain text (markdown source for agent replies)."""
         return "".join(f"{entry.plain}\n" for entry in self._transcript_entries)
+
+    @property
+    def is_loading(self) -> bool:
+        """Whether the agent is currently generating a reply."""
+        return self._is_loading
 
     def _get_content(self):
         """Compose the chat body.
@@ -288,6 +299,16 @@ class ChatScreen(BaseScreen):
         return Container(
             self._title("Agent Chat", id="chat_title"),
             Horizontal(
+                Static("Job context:", id="chat_job_label"),
+                Select(
+                    options=[],
+                    allow_blank=True,
+                    prompt="No job selected",
+                    id="chat_job_select",
+                ),
+                id="chat_job_row",
+            ),
+            Horizontal(
                 Static("Resume context:", id="chat_resume_label"),
                 Select(
                     options=[],
@@ -300,6 +321,7 @@ class ChatScreen(BaseScreen):
             RichLog(id="chat_messages", markup=True, wrap=True),
             ButtonRow(
                 Input(placeholder="Type your message...", id="chat_input"),
+                LoadingIndicator(id="chat_loading"),
                 ActionButton("Send", id="send_button"),
                 ActionButton("Stop", id="stop_button", disabled=True),
             ),
@@ -307,10 +329,44 @@ class ChatScreen(BaseScreen):
         )
 
     def on_mount(self) -> None:
-        """Populate resume choices, then show pending job and resume context."""
+        """Populate context choices, then show pending job/resume context."""
         self._load_resume_options()
+        self._load_job_options()
         self._render_job_context()
         self._load_saved_resume_context()
+        self._set_loading(False)
+
+    def on_screen_resume(self) -> None:
+        """Refresh saved job choices whenever the chat screen is shown."""
+        super().on_screen_resume()
+        if self.is_mounted:
+            self._load_job_options()
+
+    def _load_job_options(self) -> None:
+        """Populate the job selector from the jobs saved in the database."""
+        if self.database is None:
+            jobs: List[Job] = []
+        else:
+            try:
+                jobs = list(self.database.get_jobs())
+            except Exception as error:
+                logger.warning("Could not list jobs for chat context: %s", error)
+                return
+        self._jobs_by_id = {job_entry.id: job_entry for job_entry in jobs}
+        self._job_option_ids = set(self._jobs_by_id)
+        select = self.query_one("#chat_job_select", Select)
+        current_value = select.value
+        select.set_options(
+            [
+                (f"{job_entry.title} — {job_entry.company}", job_entry.id)
+                for job_entry in jobs
+            ]
+        )
+        if current_value in self._job_option_ids:
+            try:
+                select.value = current_value
+            except Exception as error:
+                logger.warning("Could not restore chat job selection: %s", error)
 
     def _load_resume_options(self) -> None:
         """Populate the resume selector from the configured resume directory."""
@@ -348,7 +404,7 @@ class ChatScreen(BaseScreen):
         self._send(event.value)
 
     def set_job_context(self, job_entry: Job) -> None:
-        """Pre-load a job's details as context for the next chat turn.
+        """Pre-load (or replace) a job as context for the next chat turn.
 
         The job is added to the conversation as a system message (so the
         model treats it as background, not as something the user said) and
@@ -362,24 +418,97 @@ class ChatScreen(BaseScreen):
         Args:
             job_entry: The job to describe to the agent.
         """
-        self.messages.append({"role": "system", "content": build_job_context(job_entry)})
+        self._apply_job_context(job_entry)
+
+    def _apply_job_context(self, job_entry: Job, prefill: bool = True) -> None:
+        """Inject a job as system context and echo a summary line.
+
+        Replacing the context removes the previous job system message and
+        updates the existing transcript echo in place.
+
+        Args:
+            job_entry: The job to describe to the agent.
+            prefill: Whether to pre-fill the starter question in the input.
+        """
+        self._remove_job_system_message()
+        message = {"role": "system", "content": build_job_context(job_entry)}
+        self.messages.append(message)
+        self._job_context_message = message
+        self._selected_job_context_id = job_entry.id
         self._pending_job_context = job_entry
         if self.is_mounted:
-            self._render_job_context()
+            self._render_job_context(prefill=prefill)
 
-    def _render_job_context(self) -> None:
-        """Show the pending job context in the transcript and the input."""
+    def _render_job_context(self, prefill: bool = True) -> None:
+        """Show the pending job context in the transcript and the input.
+
+        Args:
+            prefill: Whether to pre-fill the starter question in the input.
+        """
         job_entry = self._pending_job_context
         if job_entry is None:
             return
         self._pending_job_context = None
         summary = f"{job_entry.title} at {job_entry.company}"
-        self._append_entry(
-            f"Job context: {summary}",
-            Text.assemble(("Job context: ", "bold cyan"), (summary, "")),
+        entry = _TranscriptEntry(
+            plain=f"Job context: {summary}",
+            renderable=Text.assemble(("Job context: ", "bold cyan"), (summary, "")),
             kind="context",
         )
-        self.query_one("#chat_input", Input).value = self.JOB_CONTEXT_PROMPT
+        replaced = False
+        if self._job_context_entry is not None:
+            for index, existing in enumerate(self._transcript_entries):
+                if existing is self._job_context_entry:
+                    self._transcript_entries[index] = entry
+                    replaced = True
+                    break
+        if not replaced:
+            self._transcript_entries.append(entry)
+        self._job_context_entry = entry
+        self._render_transcript()
+        if prefill:
+            self.query_one("#chat_input", Input).value = self.JOB_CONTEXT_PROMPT
+        if job_entry.id in self._job_option_ids:
+            select = self.query_one("#chat_job_select", Select)
+            if select.value != job_entry.id:
+                try:
+                    select.value = job_entry.id
+                except Exception as error:
+                    logger.warning(
+                        "Could not sync chat job selection: %s", error
+                    )
+
+    def _remove_job_system_message(self) -> None:
+        """Drop the previously injected job system message, if any."""
+        if self._job_context_message is None:
+            return
+        self.messages[:] = [
+            message
+            for message in self.messages
+            if message is not self._job_context_message
+        ]
+        self._job_context_message = None
+        self._selected_job_context_id = None
+
+    def clear_job_context(self) -> None:
+        """Remove the job context from the conversation and transcript."""
+        self._pending_job_context = None
+        changed = self._job_context_message is not None
+        self._remove_job_system_message()
+        if self._job_context_entry is not None:
+            self._transcript_entries[:] = [
+                entry
+                for entry in self._transcript_entries
+                if entry is not self._job_context_entry
+            ]
+            self._job_context_entry = None
+            changed = True
+        if changed and self.is_mounted:
+            self._render_transcript()
+        if self.is_mounted:
+            select = self.query_one("#chat_job_select", Select)
+            if select.value not in (Select.NULL, Select.BLANK):
+                select.value = Select.NULL
 
     def set_resume_context(self, profile: Any, source: str | None = None) -> None:
         """Set (or replace) the resume context injected into the conversation.
@@ -483,12 +612,17 @@ class ChatScreen(BaseScreen):
             self._render_transcript()
 
     def on_select_changed(self, event: Select.Changed) -> None:
-        """Load or detach the resume context when the selector changes.
+        """Load or detach context when a selector changes.
 
         Args:
-            event: The select-changed event; a filename loads that DOCX's
-                parsed profile, while the blank option detaches the context.
+            event: The select-changed event; for the job selector a job id
+                loads that saved job as context, for the resume selector a
+                filename loads that DOCX's parsed profile, and the blank
+                option detaches the corresponding context.
         """
+        if event.select.id == "chat_job_select":
+            self._on_job_selected(event.value)
+            return
         if event.select.id != "chat_resume_select":
             return
         if event.value is Select.NULL or event.value is Select.BLANK:
@@ -516,6 +650,35 @@ class ChatScreen(BaseScreen):
             self._clear_resume_context()
             return
         self._apply_resume_context(profile, source=filename)
+
+    def _on_job_selected(self, value: Any) -> None:
+        """Apply or clear the job context picked in the job selector.
+
+        Args:
+            value: The selected job id, or ``Select.NULL``/``Select.BLANK``
+                to detach the current job context.
+        """
+        if value is Select.NULL or value is Select.BLANK:
+            self.clear_job_context()
+            return
+        job_id = str(value)
+        if (
+            job_id == self._selected_job_context_id
+            and self._job_context_message is not None
+        ):
+            return
+        job_entry = self._jobs_by_id.get(job_id)
+        if job_entry is None and self.database is not None:
+            try:
+                job_entry = self.database.get_job(job_id)
+            except Exception as error:
+                logger.warning("Could not load saved job %s: %s", job_id, error)
+                job_entry = None
+        if job_entry is None:
+            logger.warning("Selected chat job context was not found: %s", job_id)
+            self.clear_job_context()
+            return
+        self._apply_job_context(job_entry, prefill=True)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Handle the Send and Stop buttons.
@@ -621,13 +784,31 @@ class ChatScreen(BaseScreen):
             "stopped: possible repetition loop",
         )
 
+    def _set_loading(self, loading: bool) -> None:
+        """Toggle the generating state and the controls it locks.
+
+        While the agent is generating, the chat loading indicator is shown,
+        Send is disabled (so a second click cannot race the busy guard), and
+        Stop is enabled so the user can interrupt the reply. When generation
+        finishes or is cancelled, the reverse is applied.
+
+        Args:
+            loading: True while an agent reply is in flight.
+        """
+        self._is_loading = loading
+        if not self.is_mounted:
+            return
+        self.query_one("#chat_loading", LoadingIndicator).display = loading
+        self.query_one("#send_button", Button).disabled = loading
+        self.query_one("#stop_button", Button).disabled = not loading
+
     def _set_stop_available(self, available: bool) -> None:
-        """Enable or disable the Stop button.
+        """Enable or disable the Stop button along with the loading state.
 
         Args:
             available: True to enable the Stop button, False to disable it.
         """
-        self.query_one("#stop_button", Button).disabled = not available
+        self._set_loading(available)
 
     def _send(self, text: str) -> None:
         """Queue a user message and ask the agent in the background.
@@ -652,7 +833,7 @@ class ChatScreen(BaseScreen):
             kind="thinking",
         )
         self._generation_stop = threading.Event()
-        self._set_stop_available(True)
+        self._set_loading(True)
         self._run_worker(self._ask_agent, "chat")
 
     def _render_transcript(self) -> None:
@@ -821,7 +1002,7 @@ class ChatScreen(BaseScreen):
             self.messages.append({"role": "assistant", "content": "[error: see logs]"})
             self._append_error(str(error))
         finally:
-            self._set_stop_available(False)
+            self._set_loading(False)
 
     async def _ask_agent_streaming(self, agent) -> None:
         """Stream the agent reply, updating the transcript as chunks arrive.

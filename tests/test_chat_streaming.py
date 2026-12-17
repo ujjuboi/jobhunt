@@ -6,7 +6,7 @@ does not.
 import asyncio
 import threading
 
-from textual.widgets import Button, RichLog
+from textual.widgets import Button, LoadingIndicator, RichLog
 
 from jobhunt.app import JobHuntApp
 from jobhunt.app import components as components_module
@@ -444,5 +444,81 @@ def test_chat_stream_error_before_first_chunk(monkeypatch):
                 m["content"] for m in app.screen.messages if m["role"] == "assistant"
             ]
             assert assistant_messages == ["[error: see logs]"]
+
+    asyncio.run(run())
+
+
+def test_chat_loading_state_disables_send_while_generating(monkeypatch):
+    """While a reply streams, Send is disabled and the chat spinner is shown."""
+
+    async def run():
+        fake = FakeBlockingStreamAgent()
+        monkeypatch.setattr(components_module, "JobHuntAgent", lambda database=None: fake)
+        app = JobHuntApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await asyncio.sleep(0.1)
+            await pilot.click("#chat_btn")
+            await asyncio.sleep(0.1)
+            screen = app.screen
+            assert not screen.is_loading
+            assert not screen.query_one("#send_button", Button).disabled
+            assert not screen.query_one("#chat_loading", LoadingIndicator).display
+
+            await pilot.click("#chat_input")
+            await pilot.press("h", "i")
+            await pilot.press("enter")
+            for _ in range(100):
+                await asyncio.sleep(0.05)
+                if "partial" in screen.transcript:
+                    break
+
+            assert screen.is_loading
+            assert screen.query_one("#send_button", Button).disabled
+            assert screen.query_one("#chat_loading", LoadingIndicator).display
+            assert not screen.query_one("#stop_button", Button).disabled
+
+            await pilot.press("escape")
+            for _ in range(100):
+                await asyncio.sleep(0.05)
+                if "[stopped]" in screen.transcript:
+                    break
+            fake.release.set()
+            await asyncio.sleep(0.1)
+
+            assert not screen.is_loading
+            assert not screen.query_one("#send_button", Button).disabled
+            assert not screen.query_one("#chat_loading", LoadingIndicator).display
+            assert screen.query_one("#stop_button", Button).disabled
+
+    asyncio.run(run())
+
+
+def test_chat_loading_state_clears_after_error(monkeypatch):
+    """A failed blocking reply must re-enable Send and hide the spinner."""
+
+    class FailingAgent:
+        def chat(self, messages):
+            raise RuntimeError("oMLX down")
+
+    async def run():
+        monkeypatch.setattr(components_module, "JobHuntAgent", lambda database=None: FailingAgent())
+        app = JobHuntApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await asyncio.sleep(0.1)
+            await pilot.click("#chat_btn")
+            await asyncio.sleep(0.1)
+            screen = app.screen
+            await pilot.click("#chat_input")
+            await pilot.press("h", "i")
+            await pilot.press("enter")
+            for _ in range(100):
+                await asyncio.sleep(0.05)
+                if "Error:" in screen.transcript:
+                    break
+            await asyncio.sleep(0.1)
+
+            assert not screen.is_loading
+            assert not screen.query_one("#send_button", Button).disabled
+            assert not screen.query_one("#chat_loading", LoadingIndicator).display
 
     asyncio.run(run())
