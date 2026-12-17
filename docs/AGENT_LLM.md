@@ -11,7 +11,7 @@ the TUI screens. All components communicate with a local oMLX server via the Ope
 
 1. Environment variable: `JOBHUNT_{KIND}_MODEL` (e.g., `JOBHUNT_CHAT_MODEL`)
 2. User config (`config.toml`): `model.{kind}`
-3. Builtin defaults: `gemma-4-e4b-bf16` for chat, `bge-m3-mlx-fp16` for embedding
+3. Builtin defaults: `Mincofficial/Minico-M2-1.7B-MLX-bf16` for chat, `bge-m3-mlx-fp16` for embedding
 
 ### Retry Policy
 

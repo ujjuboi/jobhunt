@@ -30,7 +30,7 @@ try:
 except ImportError:
     pass
 
-DEFAULT_CHAT_MODEL = "gemma-4-e4b-bf16"
+DEFAULT_CHAT_MODEL = "Mincofficial/Minico-M2-1.7B-MLX-bf16"
 DEFAULT_EMBEDDING_MODEL = "bge-m3-mlx-fp16"
 DEFAULT_TIMEOUT_SECONDS = 60.0
 #: Short timeout for the one-shot model catalog lookup on the Settings screen.

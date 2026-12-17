@@ -169,7 +169,7 @@ TOML user config at `~/.config/jobhunt/config.toml`, overridable via `JOBHUNT_CO
 | `sources.companies` | `{}` | Dict: source -> list of company slugs |
 | `prompts.system` | `"You are a helpful job-hunting assistant."` | Agent system prompt |
 | `prompts.score` | *(JSON prompt template)* | Fit scoring prompt template |
-| `model.chat` | `gemma-4-e4b-bf16` | Chat model name |
+| `model.chat` | `Mincofficial/Minico-M2-1.7B-MLX-bf16` | Chat model name |
 | `model.embedding` | `bge-m3-mlx-fp16` | Embedding model name |
 | `model.confirm` | *(same as chat)* | LLM confirm pass model |
 | `scoring.mode` | `"hybrid"` | Scoring mode |

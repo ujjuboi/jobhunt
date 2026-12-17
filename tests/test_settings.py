@@ -320,7 +320,7 @@ def test_settings_save_writes_user_config(monkeypatch):
             assert await _wait_for(lambda: "Loaded" in str(status.content))
             app.screen.query_one("#model_select", Select).value = "qwen3-32b"
             app.screen.query_one("#embedding_model_select", Select).value = (
-                DEFAULT_EMBEDDING_MODEL
+                "qwen3-32b"
             )
             app.screen.query_one("#score_mode_select", Select).value = "llm"
             app.screen.query_one("#system_prompt").text = "Be concise."
@@ -335,7 +335,7 @@ def test_settings_save_writes_user_config(monkeypatch):
     assert isinstance(saved_config, UserConfig)
     assert saved_config.sources.enabled == ["greenhouse", "ashby"]
     assert saved_config.model.chat == "qwen3-32b"
-    assert saved_config.model.embedding == DEFAULT_EMBEDDING_MODEL
+    assert saved_config.model.embedding == "qwen3-32b"
     assert saved_config.scoring.mode == "llm"
     assert saved_config.prompts.system == "Be concise."
 
@@ -421,6 +421,7 @@ def test_model_catalog_failure_falls_back_to_configured_model(monkeypatch):
     """An unreachable oMLX server degrades gracefully; saving still works."""
     custom_config = get_default_user_config()
     custom_config.model.chat = "my-custom-model"
+    custom_config.model.embedding = "my-custom-embed"
     captured = _stub_deps(
         monkeypatch, config=custom_config, catalog=ConnectionError("connection refused")
     )
@@ -441,6 +442,11 @@ def test_model_catalog_failure_falls_back_to_configured_model(monkeypatch):
             assert model_select.value == "my-custom-model"
             # The builtin default stays offered alongside the saved model.
             model_select.value = DEFAULT_CHAT_MODEL
+            embedding_select = screen.query_one("#embedding_model_select", Select)
+            assert embedding_select.value == "my-custom-embed"
+            # Same escape hatch for the saved embedding model: switching to
+            # the builtin default proves the option is really offered.
+            embedding_select.value = DEFAULT_EMBEDDING_MODEL
             await pilot.pause()
             await pilot.click("#save_config_btn")
             await asyncio.sleep(0.1)
@@ -449,6 +455,7 @@ def test_model_catalog_failure_falls_back_to_configured_model(monkeypatch):
     asyncio.run(run())
 
     assert captured["config"].model.chat == DEFAULT_CHAT_MODEL
+    assert captured["config"].model.embedding == DEFAULT_EMBEDDING_MODEL
 
 
 def test_model_catalog_retried_on_resume(monkeypatch):

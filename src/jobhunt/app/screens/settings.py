@@ -1,15 +1,16 @@
 """
 Settings screen for the JobHunt TUI.
 
-Edits the user configuration (enabled sources, chat model, scoring mode,
-system prompt), shows the oMLX endpoint, and provides the one-time LinkedIn
-browser login flow. The LinkedIn block reports the current sign-in state:
-signed out, or signed in as the resolved account email.
+Edits the user configuration (enabled sources, chat and embedding models,
+scoring mode, system prompt), shows the oMLX endpoint, and provides the
+one-time LinkedIn browser login flow. The LinkedIn block reports the
+current sign-in state: signed out, or signed in as the resolved account
+email.
 
 The enabled sources are a multi-select over the known sources and the chat
-model is a selector backed by the oMLX model catalog (fetched in the
-background on mount); when the catalog cannot be reached the selector falls
-back to the configured model so saving keeps working.
+and embedding models are selectors backed by the oMLX model catalog
+(fetched in the background on mount); when the catalog cannot be reached
+the selectors fall back to the configured models so saving keeps working.
 """
 import asyncio
 import logging
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 
 class SettingsScreen(BaseScreen):
-    """Settings screen for configuration (sources, model, scoring)."""
+    """Settings screen for configuration (sources, models, scoring)."""
 
     def __init__(self, database=None) -> None:
         super().__init__(name="settings", database=database)
@@ -361,7 +362,7 @@ class SettingsScreen(BaseScreen):
                 f"{role} '{model_id}'" for role, model_id in missing
             )
             status.set_message(
-                f"oMLX does not list the saved {details} — keeping selectable."
+                f"oMLX does not list the saved {details} — keeping them selectable."
             )
         else:
             status.set_message(f"Loaded {len(models)} models from oMLX.")
