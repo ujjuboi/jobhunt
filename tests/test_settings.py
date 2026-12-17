@@ -339,6 +339,6 @@ def test_settings_saves_default_search_strings(monkeypatch):
 
     asyncio.run(run())
 
-    cfg = captured["config"]
-    assert cfg.search.query == "python developer"
-    assert cfg.search.location == "berlin"
+    config = captured["config"]
+    assert config.search.query == "python developer"
+    assert config.search.location == "berlin"
