@@ -23,8 +23,8 @@ from ..components import (
     ActionButton,
     ButtonRow,
     ContextMenu,
+    HyperlinkTextWindow,
     RowClickTable,
-    ScrollableTextWindow,
     StatusText,
 )
 from .base import BaseScreen
@@ -98,7 +98,7 @@ class JobsScreen(BaseScreen):
                 ActionButton("Refresh", id="refresh_button"),
                 StatusText("Page 1 of 1", id="jobs_page_indicator"),
             ),
-            ScrollableTextWindow(id="job_details"),
+            HyperlinkTextWindow(id="job_details"),
             ContextMenu(
                 Static("", id="job_menu_title", classes="context-menu--title"),
                 ActionButton("View Details", id="view_details_btn"),
@@ -265,7 +265,7 @@ class JobsScreen(BaseScreen):
         job_entry = self._selected_job
         if job_entry is None:
             return
-        details = self.query_one("#job_details", ScrollableTextWindow)
+        details = self.query_one("#job_details", HyperlinkTextWindow)
         details.text = format_job_card(job_entry)
         details.display = True
         self._close_job_menu()
