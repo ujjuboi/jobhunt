@@ -1,5 +1,2 @@
-# Require @username to review all changes in the repository
+# Default owner for every path in the repository.
 * @ujjuboi
-
-# Or require @username only for specific directories or file types
-
