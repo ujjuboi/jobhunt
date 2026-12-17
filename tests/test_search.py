@@ -270,3 +270,30 @@ class _FakeTable:
 
     def add_row(self, *args, key=None, **kwargs):
         self.keys.append(key)
+
+def test_browse_uses_query_and_location_filters():
+    """Refreshing with inputs sends the query to sources and filters results."""
+    mock_config = _make_config(["indeed"])
+
+    match = _make_job("Backend Engineer", "Acme", location="Remote")
+    wrong_location = _make_job("Backend Engineer", "Acme", location="New York")
+    wrong_query = _make_job("Recruiter", "Acme", location="Remote")
+
+    mock_agent = Mock()
+    mock_agent.run_tool.return_value = [match, wrong_location, wrong_query]
+
+    with patch('jobhunt.app.screens.search.get_user_config', return_value=mock_config):
+        screen = SearchScreen()
+        screen.agent = mock_agent
+
+        jobs = screen._browse("engineer", "remote")
+
+        mock_agent.run_tool.assert_called_once_with(
+            "search_jobs",
+            query="engineer",
+            source="indeed",
+            company="",
+            limit=50,
+            raise_errors=True
+        )
+        assert jobs == [match]

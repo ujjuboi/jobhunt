@@ -34,6 +34,7 @@ class SearchScreen(BaseScreen):
         super().__init__(name="search", database=database)
         self.all_jobs: List[Job] = []
         self.search_notes: List[str] = []
+        self.is_loading: bool = False
 
     # ── layout ────────────────────────────────────────────────────────────
 
@@ -67,9 +68,9 @@ class SearchScreen(BaseScreen):
 
         self._set_status("Searching configured sources…")
         self.all_jobs = []
-        self._disable_button(True)
+        self._set_loading(True)
         self._run_worker(
-            self._async_browse,
+            self._async_browse(),
             "search",
             loading_message="Searching configured sources…",
         )
@@ -85,10 +86,10 @@ class SearchScreen(BaseScreen):
         """
         super().on_button_pressed(event)
         if event.button.id == "search_button":
-            self._disable_button(True)
+            self._set_loading(True)
             self._set_status("Refreshing…")
             self._run_worker(
-                self._async_browse,
+                self._async_browse(),
                 "search",
                 loading_message="Refreshing from configured sources…",
             )
@@ -150,20 +151,38 @@ class SearchScreen(BaseScreen):
 
     # ── browse (network) ──────────────────────────────────────────────────
 
-    async def _async_browse(self) -> None:
-        """Async wrapper: runs blocking browse off the event loop."""
+    async def _async_browse(
+        self,
+        query: Optional[str] = None,
+        location: Optional[str] = None,
+    ) -> None:
+        """Async wrapper: runs blocking browse off the event loop.
+
+        Args:
+            query: Keyword search text; defaults to the current
+                ``#search_input`` value.
+            location: Location filter text; defaults to the current
+                ``#location_input`` value.
+        """
         try:
-            self.all_jobs = await asyncio.to_thread(self._browse)
-            query = self.query_one("#search_input", Input).value
-            location = self.query_one("#location_input", Input).value
+            if query is None:
+                query = self.query_one("#search_input", Input).value
+            if location is None:
+                location = self.query_one("#location_input", Input).value
+            self.all_jobs = await asyncio.to_thread(self._browse, query, location)
             self.call_after_refresh(self._render_results, query, location)
         except Exception as error:
             self.call_after_refresh(self._set_status, f"Error: {error}")
         finally:
-            self.call_after_refresh(self._disable_button, False)
+            self.call_after_refresh(self._set_loading, False)
 
-    def _browse(self) -> List[Job]:
+    def _browse(self, query: str = "", location: str = "") -> List[Job]:
         """Blocking config-driven browse, run off the event loop.
+
+        Args:
+            query: Keyword text sent to keyword-search sources and used to
+                narrow board results locally.
+            location: Location text used to narrow fetched results locally.
 
         Returns:
             The deduplicated list of jobs across all enabled sources.
@@ -173,6 +192,8 @@ class SearchScreen(BaseScreen):
         if not config.sources.enabled:
             return []
 
+        query = (query or "").strip()
+        location = (location or "").strip()
         agent = self._require_agent()
 
         self.search_notes = []
@@ -183,7 +204,7 @@ class SearchScreen(BaseScreen):
                 if source.lower() in KEYWORD_SOURCES:
                     source_jobs = agent.run_tool(
                         "search_jobs",
-                        query="",
+                        query=query,
                         source=source,
                         company="",
                         limit=50,
@@ -202,7 +223,7 @@ class SearchScreen(BaseScreen):
                         try:
                             slug_jobs = agent.run_tool(
                                 "search_jobs",
-                                query="",
+                                query=query,
                                 source=source,
                                 company=slug,
                                 limit=50,
@@ -214,6 +235,8 @@ class SearchScreen(BaseScreen):
             except Exception as error:
                 self.search_notes.append(f"{source}: {error}")
 
+        if query or location:
+            all_jobs = self._filter(all_jobs, query, location)
         all_jobs = self._dedupe(all_jobs)
 
         if self.search_notes:
@@ -355,13 +378,25 @@ class SearchScreen(BaseScreen):
                 deduplicated.append(job_entry)
         return deduplicated
 
-    def _disable_button(self, disabled: bool) -> None:
-        """Enable or disable the search button.
+    def _set_loading(self, is_loading: bool) -> None:
+        """Toggle the loading state for both inputs and the search button.
 
         Args:
-            disabled: True to disable the button, False to re-enable it.
+            is_loading: True to disable the controls while a search runs,
+                False to re-enable them.
         """
-        self.query_one("#search_button", Button).disabled = disabled
+        self.is_loading = is_loading
+        self.query_one("#search_button", Button).disabled = is_loading
+        self.query_one("#search_input", Input).disabled = is_loading
+        self.query_one("#location_input", Input).disabled = is_loading
+
+    def _disable_button(self, disabled: bool) -> None:
+        """Backwards-compatible alias for :meth:`_set_loading`.
+
+        Args:
+            disabled: True to disable the controls, False to re-enable them.
+        """
+        self._set_loading(disabled)
 
     def _set_status(self, message: str) -> None:
         """Update the status line under the results window.
