@@ -34,6 +34,32 @@ def _fold_case(value: Optional[str]) -> str:
     return value.lower() if value else ""
 
 
+def _job_from_record(record: tuple) -> Job:
+    """Build a :class:`Job` from a row selected from the ``jobs`` table.
+
+    Args:
+        record: A ``jobs`` row in column order.
+
+    Returns:
+        The job described by the row.
+    """
+    return Job(
+        id=record[0],
+        title=record[1],
+        company=record[2],
+        location=record[3],
+        description=record[4],
+        url=record[5],
+        posted_date=datetime.fromisoformat(record[6]) if record[6] else None,
+        salary=record[7],
+        remote=bool(record[8]) if record[8] is not None else None,
+        tags=record[9].split(',') if record[9] else [],
+        source=record[10],
+        fit_score=record[11],
+        fit_explanation=record[12],
+    )
+
+
 class JobHuntDB:
     """SQLite database handler for JobHunt.
 
@@ -67,6 +93,18 @@ class JobHuntDB:
                     source TEXT NOT NULL,
                     fit_score REAL,
                     fit_explanation TEXT,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+
+            # Favourites live in their own table so save_job()'s
+            # INSERT OR REPLACE can never clobber the flag, and so databases
+            # created before favourites existed keep working without a
+            # separate migration step (CREATE TABLE IF NOT EXISTS covers
+            # both new and existing databases).
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS favourites (
+                    job_id TEXT PRIMARY KEY,
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP
                 )
             ''')
@@ -180,25 +218,102 @@ class JobHuntDB:
                 cursor.execute('SELECT * FROM jobs WHERE id = ?', (job_id,))
                 record = cursor.fetchone()
                 if record:
-                    return Job(
-                        id=record[0],
-                        title=record[1],
-                        company=record[2],
-                        location=record[3],
-                        description=record[4],
-                        url=record[5],
-                        posted_date=datetime.fromisoformat(record[6]) if record[6] else None,
-                        salary=record[7],
-                        remote=bool(record[8]) if record[8] is not None else None,
-                        tags=record[9].split(',') if record[9] else [],
-                        source=record[10],
-                        fit_score=record[11],
-                        fit_explanation=record[12]
-                    )
+                    return _job_from_record(record)
             return None
         except Exception as error:
             logger.warning("Error getting job: %s", error)
             return None
+
+    def set_favourite(self, job_id: str, favourite: bool = True) -> bool:
+        """Mark or unmark a job as a favourite.
+
+        The flag lives in the separate ``favourites`` table, so re-saving
+        the job (``save_job`` upserts the ``jobs`` row) never clears it.
+
+        Args:
+            job_id: The id of the job to mark.
+            favourite: ``True`` to add the job to the favourites, ``False``
+                to remove it.
+
+        Returns:
+            True on success, False on failure.
+        """
+        try:
+            with sqlite3.connect(self.database_path) as connection:
+                cursor = connection.cursor()
+                if favourite:
+                    cursor.execute(
+                        'INSERT OR IGNORE INTO favourites (job_id) VALUES (?)',
+                        (job_id,),
+                    )
+                else:
+                    cursor.execute(
+                        'DELETE FROM favourites WHERE job_id = ?', (job_id,)
+                    )
+                connection.commit()
+            return True
+        except Exception as error:
+            logger.warning("Error setting favourite for job %s: %s", job_id, error)
+            return False
+
+    def is_favourite(self, job_id: str) -> bool:
+        """Whether a job is favourited.
+
+        Args:
+            job_id: The id of the job to check.
+
+        Returns:
+            ``True`` when the job is in the favourites table (``False`` on
+            failure).
+        """
+        try:
+            with sqlite3.connect(self.database_path) as connection:
+                cursor = connection.cursor()
+                cursor.execute(
+                    'SELECT 1 FROM favourites WHERE job_id = ?', (job_id,)
+                )
+                return cursor.fetchone() is not None
+        except Exception as error:
+            logger.warning("Error checking favourite for job %s: %s", job_id, error)
+            return False
+
+    def get_favourited_job_ids(self) -> List[str]:
+        """List the ids of all favourited jobs.
+
+        Returns:
+            The favourited job ids, oldest first (empty list on failure).
+        """
+        try:
+            with sqlite3.connect(self.database_path) as connection:
+                cursor = connection.cursor()
+                cursor.execute(
+                    'SELECT job_id FROM favourites ORDER BY created_at, job_id'
+                )
+                return [record[0] for record in cursor.fetchall()]
+        except Exception as error:
+            logger.warning("Error listing favourited job ids: %s", error)
+            return []
+
+    def list_favourited_jobs(self) -> List[Job]:
+        """List the full job entries that are favourited.
+
+        Returns:
+            The favourited jobs in the order they were favourited (empty
+            list on failure). Jobs that were deleted from the ``jobs``
+            table drop out of the result.
+        """
+        try:
+            with sqlite3.connect(self.database_path) as connection:
+                cursor = connection.cursor()
+                cursor.execute('''
+                    SELECT jobs.* FROM jobs
+                    INNER JOIN favourites ON favourites.job_id = jobs.id
+                    ORDER BY favourites.created_at, jobs.title
+                ''')
+                return [_job_from_record(record) for record in cursor.fetchall()]
+        except Exception as error:
+            logger.warning("Error listing favourited jobs: %s", error)
+            return []
 
     def _connect(self) -> sqlite3.Connection:
         """Open a database connection with the JobHunt SQL helpers registered.
@@ -269,21 +384,7 @@ class JobHuntDB:
                 records = cursor.fetchall()
                 jobs = []
                 for record in records:
-                    jobs.append(Job(
-                        id=record[0],
-                        title=record[1],
-                        company=record[2],
-                        location=record[3],
-                        description=record[4],
-                        url=record[5],
-                        posted_date=datetime.fromisoformat(record[6]) if record[6] else None,
-                        salary=record[7],
-                        remote=bool(record[8]) if record[8] is not None else None,
-                        tags=record[9].split(',') if record[9] else [],
-                        source=record[10],
-                        fit_score=record[11],
-                        fit_explanation=record[12]
-                    ))
+                    jobs.append(_job_from_record(record))
                 return jobs
         except Exception as error:
             logger.warning("Error getting jobs: %s", error)

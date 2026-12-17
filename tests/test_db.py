@@ -1,6 +1,7 @@
 """
 Database repository tests: save/get round-trips and ordering.
 """
+import sqlite3
 from datetime import datetime, timedelta
 
 from jobhunt.db import JobHuntDB
@@ -85,6 +86,94 @@ def test_resume_save_and_get_round_trip(tmp_path):
     assert retrieved is not None
     assert retrieved.path == "/tmp/r1.docx"
     assert retrieved.generated_at == resume.generated_at
+
+
+def test_favourite_set_check_and_list_round_trip(tmp_path):
+    db = JobHuntDB(str(tmp_path / "test.db"))
+    db.save_job(_make_job("j1", "Engineer", None))
+    db.save_job(_make_job("j2", "Manager", None))
+
+    assert db.is_favourite("j1") is False
+    assert db.set_favourite("j1", True) is True
+    assert db.is_favourite("j1") is True
+    # Marking twice is idempotent.
+    assert db.set_favourite("j1", True) is True
+    assert db.get_favourited_job_ids() == ["j1"]
+
+    favourited = db.list_favourited_jobs()
+    assert [job.id for job in favourited] == ["j1"]
+    assert favourited[0].title == "Engineer"
+
+    assert db.set_favourite("j1", False) is True
+    assert db.is_favourite("j1") is False
+    assert db.get_favourited_job_ids() == []
+    assert db.list_favourited_jobs() == []
+
+
+def test_favourites_survive_a_job_upsert(tmp_path):
+    """save_job()'s INSERT OR REPLACE must not clear the favourite flag."""
+    db = JobHuntDB(str(tmp_path / "test.db"))
+    job = _make_job("j1", "Engineer", datetime(2026, 8, 1))
+    db.save_job(job)
+    db.set_favourite("j1", True)
+
+    # A routine re-browse re-saves the same job with updated fields.
+    job.title = "Senior Engineer"
+    assert db.save_job(job) is True
+
+    assert db.is_favourite("j1") is True
+    assert [favourite.id for favourite in db.list_favourited_jobs()] == ["j1"]
+    assert db.get_job("j1").title == "Senior Engineer"
+
+
+def test_favourites_table_is_added_to_an_existing_database(tmp_path):
+    """A database created before favourites existed keeps working: opening
+    it adds the favourites table without touching the existing rows."""
+    database_path = str(tmp_path / "legacy.db")
+    connection = sqlite3.connect(database_path)
+    connection.execute('''
+        CREATE TABLE jobs (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            company TEXT NOT NULL,
+            location TEXT,
+            description TEXT,
+            url TEXT,
+            posted_date TEXT,
+            salary TEXT,
+            remote BOOLEAN,
+            tags TEXT,
+            source TEXT NOT NULL,
+            fit_score REAL,
+            fit_explanation TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    connection.execute(
+        "INSERT INTO jobs (id, title, company, description, source) "
+        "VALUES ('j1', 'Engineer', 'Acme', 'Do the thing', 'test')"
+    )
+    connection.commit()
+    connection.close()
+
+    db = JobHuntDB(database_path)
+    # The pre-existing job is still readable ...
+    assert [job.id for job in db.get_jobs()] == ["j1"]
+    # ... and favourites work on it.
+    assert db.is_favourite("j1") is False
+    assert db.set_favourite("j1", True) is True
+    assert [job.id for job in db.list_favourited_jobs()] == ["j1"]
+
+
+def test_list_favourited_jobs_drops_deleted_jobs(tmp_path):
+    db = JobHuntDB(str(tmp_path / "test.db"))
+    db.save_job(_make_job("j1", "Engineer", None))
+    db.set_favourite("j1", True)
+    with sqlite3.connect(str(tmp_path / "test.db")) as connection:
+        connection.execute("DELETE FROM jobs WHERE id = 'j1'")
+        connection.commit()
+    assert db.get_favourited_job_ids() == ["j1"]
+    assert db.list_favourited_jobs() == []
 
 
 def _save_search_jobs(db):

@@ -323,6 +323,73 @@ def test_apply_without_url_still_creates_a_tracker_entry(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
+def test_favourites_action_toggles_and_persists(tmp_path):
+    """"Add to Favourites" marks the job and the menu label flips to Remove."""
+
+    async def run():
+        app = JobHuntApp()
+        database = JobHuntDB(str(tmp_path / "jobs.db"))
+        _seed_jobs(database, 3)
+        app.database = database
+        async with app.run_test(size=(140, 40)) as pilot:
+            screen = await _open_jobs_screen(pilot, database)
+            table = screen.query_one("#jobs_table")
+            await pilot.click("#jobs_table", offset=(5, table.header_height + 1))
+            assert await _wait_until(
+                lambda: screen.query_one("#job_context_menu").display is True
+            )
+
+            favourite_btn = screen.query_one("#favourite_btn")
+            assert str(favourite_btn.label) == "Add to Favourites"
+            assert database.is_favourite("job-001") is False
+
+            await pilot.click("#favourite_btn")
+            assert await _wait_until(lambda: database.is_favourite("job-001"))
+            assert await _wait_until(
+                lambda: "Added 'Engineer 1' to favourites"
+                in str(screen.query_one("#jobs_status").content)
+            )
+            # The menu closes after the action, like the other row actions.
+            assert screen.query_one("#job_context_menu").display is False
+
+            # Re-open the menu: the label now offers removal, and clicking
+            # it unmarks the job.
+            await pilot.click("#jobs_table", offset=(5, table.header_height + 1))
+            assert await _wait_until(
+                lambda: screen.query_one("#job_context_menu").display is True
+            )
+            assert str(favourite_btn.label) == "Remove from Favourites"
+
+            await pilot.click("#favourite_btn")
+            assert await _wait_until(lambda: not database.is_favourite("job-001"))
+            assert await _wait_until(
+                lambda: "Removed 'Engineer 1' from favourites"
+                in str(screen.query_one("#jobs_status").content)
+            )
+
+    asyncio.run(run())
+
+
+def test_favourited_rows_are_marked_in_the_table(tmp_path):
+    """A favourited job's row shows a ★ prefix after the table loads."""
+
+    async def run():
+        app = JobHuntApp()
+        database = JobHuntDB(str(tmp_path / "jobs.db"))
+        _seed_jobs(database, 3)
+        database.set_favourite("job-001", True)
+        app.database = database
+        async with app.run_test(size=(140, 40)) as pilot:
+            screen = await _open_jobs_screen(pilot, database)
+            table = screen.query_one("#jobs_table")
+            assert await _wait_until(
+                lambda: "★" in str(table.get_cell("job-001", "title"))
+            )
+            assert "★" not in str(table.get_cell("job-000", "title"))
+
+    asyncio.run(run())
+
+
 def test_escape_dismisses_the_context_menu(tmp_path):
     """Escape closes the context menu without running an action."""
 
