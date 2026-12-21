@@ -192,13 +192,35 @@ Streaming chat transcript with the JobHunt agent.
 
 | Widget ID | Type | Purpose |
 |---|---|---|
-| `#chat_messages` | ScrollableTextWindow | Chat transcript |
+| `#chat_job_select` | Select | Choose a saved job as job context (blank detaches) |
+| `#chat_resume_select` | Select | Choose a DOCX resume as candidate context (blank detaches) |
+| `#chat_messages` | RichLog | Chat transcript (agent replies rendered from Markdown) |
 | `#chat_input` | Input | User message |
-| `#send_button` | Button | Send message |
+| `#chat_loading` | LoadingIndicator | Spinner shown while the agent is generating |
+| `#send_button` | Button | Send message (disabled while generating) |
+| `#stop_button` | Button | Stop the in-flight reply |
 
 **Streaming:** checks `hasattr(agent, "chat_stream")`. If available, streams text deltas
 incrementally into the transcript via an `asyncio.Queue`. Falls back to non-streaming
-(blocking) when streaming is unavailable.
+(blocking) when streaming is unavailable. While a reply is in flight, `#chat_loading` is
+shown, `#send_button` is disabled, and `#stop_button` is enabled; all revert when the reply
+finishes, errors, or is stopped.
+
+**Resume context:** `#chat_resume_select` is populated from
+`ResumeManager.list_available_resumes()`. Selecting a resume parses its profile and
+injects it into `self.messages` as a `system` message (name, contact details, summary,
+skills, experience, education, projects, certifications), with a "Resume context" line
+echoed in the transcript. The rendered profile is truncated on a line boundary at the
+configured `context.max_resume_context_chars` limit (default 32,000 characters) with an
+omission marker. When no DOCX is selected, the profile synced to the database
+(`database.get_profile()`) is used as a fallback and merged into the base system prompt.
+Choosing the blank selector option detaches the resume context; selecting another resume
+replaces it.
+
+**Markdown replies:** agent replies are rendered as Markdown (bold/italic, inline code,
+lists, headings, tables, code blocks) rather than raw syntax. User messages, context
+echoes, and error/status lines remain literal plain text so bracket characters display
+verbatim.
 
 **Error safety:** errors in the conversation are stored as neutral markers
 (`[error: see logs]`) in the transcript — never as raw error strings (which would pollute
@@ -207,12 +229,17 @@ the model's context on subsequent turns).
 **Busy guard:** prevents double-sends. A new message is not sent while the agent is still
 responding.
 
-**Job context:** the Jobs screen can hand a job over with "Chat About This Job". The job
-is appended to the conversation as a `system` message (title, company, location, posting
-date, id, URL, and a description truncated to 4,000 characters), echoed in the transcript
-as a "Job context" line, and the input is pre-filled with the starter question
-"What should I know about this job?". The context is applied even when the Chat screen
-has not been opened yet: it is held until the screen is mounted.
+**Job context:** the Jobs screen can hand a job over with "Chat About This Job", or a
+saved job can be picked from `#chat_job_select` (populated from `database.get_jobs()` and
+refreshed whenever the Chat screen is shown). Selecting a job or handing one over appends
+the job to the conversation as a `system` message (title, company, location, posting date,
+id, URL, and a description truncated on a line boundary at the configured
+`context.max_job_context_chars` limit, default 16,000 characters), echoes it in the transcript as
+a "Job context" line, and pre-fills the input with the starter question "What should I
+know about this job?". Selecting another job replaces the system message and updates the
+transcript echo in place; choosing the blank option detaches the job context. The context
+is applied even when the Chat screen has not been opened yet: it is held until the screen
+is mounted.
 
 ---
 
