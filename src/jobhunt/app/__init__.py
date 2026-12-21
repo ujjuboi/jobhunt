@@ -1,6 +1,11 @@
 """
 Textual TUI Application for JobHunt.
 """
+import logging
+import subprocess
+import sys
+import threading
+
 from textual.app import App, AwaitComplete, SystemCommand
 from textual.binding import Binding
 from textual.screen import Screen
@@ -14,6 +19,8 @@ from .screens.settings import SettingsScreen
 from .components import LogPanel
 from .palette import JobHuntCommandsProvider
 from ..logging import redirect_logs_to_tui, restore_stderr_logging, setup_logging
+
+logger = logging.getLogger(__name__)
 
 
 class JobHuntApp(App):
@@ -112,6 +119,39 @@ class JobHuntApp(App):
         for screen in self.screen_stack:
             for panel in screen.query(LogPanel):
                 panel.display = self.log_panel_visible
+
+    def copy_to_clipboard(self, text: str) -> None:
+        """Copy text to the clipboard, including on macOS Terminal.
+
+        Textual only emits an OSC 52 escape sequence, which macOS Terminal
+        ignores. On macOS the text is also piped through ``pbcopy`` from a
+        background thread so copying works in every terminal emulator.
+
+        Args:
+            text: The text to copy.
+        """
+        super().copy_to_clipboard(text)
+        if sys.platform == "darwin" and not self.is_headless:
+            threading.Thread(
+                target=self._copy_with_pbcopy, args=(text,), daemon=True
+            ).start()
+
+    @staticmethod
+    def _copy_with_pbcopy(text: str) -> None:
+        """Pipe text to the macOS clipboard via ``pbcopy``.
+
+        Args:
+            text: The text to copy.
+        """
+        try:
+            subprocess.run(
+                ["pbcopy"],
+                input=text.encode("utf-8"),
+                check=False,
+                timeout=2,
+            )
+        except Exception as error:
+            logger.warning("Could not copy to the macOS clipboard: %s", error)
 
     def on_unmount(self) -> None:
         """Restore plain-console logging when the TUI shuts down."""
