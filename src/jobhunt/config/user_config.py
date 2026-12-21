@@ -27,11 +27,6 @@ ALLOWED_SCORING_MODES = ("hybrid", "embedding", "llm")
 KEYWORD_SOURCES = ("indeed", "linkedin")
 
 
-def keyword_search_available() -> bool:
-    """Return True if at least one keyword-search source is enabled."""
-    return any(s.lower() in KEYWORD_SOURCES for s in get_user_config().sources.enabled)
-
-
 class SourceConfig(BaseModel):
     """Which sources are enabled and which company slugs to track per source."""
     enabled: List[str] = Field(default_factory=lambda: ["greenhouse", "lever", "ashby"])

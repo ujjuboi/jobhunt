@@ -29,7 +29,10 @@ from rich.text import Text
 from textual.app import ScreenStackError
 from textual.containers import Horizontal, Vertical
 from textual.events import Click
+from textual.geometry import Offset
 from textual.message import Message
+from textual.selection import Selection
+from textual.strip import Strip
 from textual.widgets import (
     Button,
     DataTable,
@@ -492,6 +495,82 @@ class ActionButton(Button):
         super().__init__(*args, **kwargs)
 
 
+class SelectableRichLog(RichLog):
+    """A RichLog whose text can be selected with the mouse and copied.
+
+    Textual's text selection extracts text through ``Widget.get_selection``,
+    which renders the widget as a single Rich renderable. :class:`RichLog`
+    paints its stored line strips instead, so the inherited implementation
+    finds no text and Ctrl+C copies nothing. This subclass extracts the
+    selected range straight from the stored strips, shifted by the log's
+    scroll offset so the copied text matches what is highlighted on screen.
+
+    Args:
+        *args: Positional arguments forwarded to :class:`RichLog`.
+        **kwargs: Keyword arguments forwarded to :class:`RichLog`.
+    """
+
+    def get_selection(self, selection: Selection) -> tuple[str, str] | None:
+        """Extract the text under a widget-relative selection.
+
+        Args:
+            selection: The widget-relative selection range; ``None``
+                endpoints select from the start/through the end.
+
+        Returns:
+            A ``(text, ending)`` pair for the selection, or ``None`` when
+            the log has no lines yet.
+        """
+        if not self.lines:
+            return None
+        # Lines are padded to the render width; drop that padding so copied
+        # lines do not carry trailing spaces.
+        text = "\n".join(line.text.rstrip() for line in self.lines)
+        scroll_x, scroll_y = self.scroll_offset
+        start, end = selection
+        if start is not None:
+            start = Offset(start.x + scroll_x, start.y + scroll_y)
+        if end is not None:
+            end = Offset(end.x + scroll_x, end.y + scroll_y)
+        return Selection(start, end).extract(text), "\n"
+
+    def render_line(self, y: int) -> Strip:
+        """Render a visible line, highlighting the selected cells.
+
+        :class:`RichLog` paints stored strips directly, so Textual's generic
+        selection highlight never reaches them. This overlays the screen's
+        selection style on the selected column range of the line.
+
+        Args:
+            y: Widget-relative vertical offset of the line to render.
+
+        Returns:
+            The rendered strip, with the selected span highlighted when a
+            selection covers this line.
+        """
+        strip = super().render_line(y)
+        selection = self.text_selection
+        if selection is None:
+            return strip
+        span = selection.get_span(y)
+        if span is None:
+            return strip
+        start, end = span
+        width = strip.cell_length
+        start = max(0, min(start, width))
+        end = width if end < 0 else max(0, min(end, width))
+        if start >= end:
+            return strip
+        selection_style = Style.from_styles(
+            self.screen.get_component_styles("screen--selection")
+        )
+        return (
+            strip.crop(0, start)
+            + strip.crop(start, end).apply_style(selection_style)
+            + strip.crop(end)
+        )
+
+
 class LogPanel(Vertical):
     """Docked right-side panel that tails the application log.
 
@@ -507,6 +586,9 @@ class LogPanel(Vertical):
     across tabs. The reading position (following the tail, or a scrolled-up
     offset) is shared through the app: only the panel on the visible screen
     records it, and it is re-applied whenever a screen becomes visible again.
+
+    The log view is a :class:`SelectableRichLog`, so text can be selected by
+    dragging with the mouse and copied with Ctrl+C / Cmd+C.
 
     Args:
         *args: Positional arguments forwarded to :class:`Vertical`.
@@ -525,7 +607,7 @@ class LogPanel(Vertical):
     def compose(self):
         """Yield the panel title and the log viewer."""
         yield Static("Logs", id="log_panel_title")
-        yield RichLog(
+        yield SelectableRichLog(
             id="log_lines",
             max_lines=TUI_LOG_BUFFER_SIZE,
             min_width=1,
@@ -842,7 +924,13 @@ class NavBar(Horizontal):
         super().__init__(*args, id="nav_bar", **kwargs)
 
     def compose(self):
-        """Yield plain Buttons for every nav button, gating Search.
+        """Yield plain Buttons for every nav button.
+
+        Every tab is rendered unconditionally: the Search screen browses
+        every enabled source (keyword search for Indeed/LinkedIn, company
+        boards for Greenhouse/Lever/Ashby), so gating the tab on the
+        presence of a keyword source hid a usable screen from board-only
+        configurations.
 
         The dashboard button always starts with ``.active`` so the highlight
         is present even when ``on_mount`` has not yet fired (CI headless
@@ -850,14 +938,11 @@ class NavBar(Horizontal):
         tests).  ``on_mount`` will re-apply the class if the active tab
         changes.
         """
-        from jobhunt.config.user_config import keyword_search_available
-
         for button_id, screen, label in NAV_BUTTONS:
-            if screen != "search" or keyword_search_available():
-                button = Button(label, id=button_id)
-                if button_id == "dashboard_btn":
-                    button.add_class("active")
-                yield button
+            button = Button(label, id=button_id)
+            if button_id == "dashboard_btn":
+                button.add_class("active")
+            yield button
 
     def on_mount(self) -> None:
         """Apply the active class to the current tab button."""
@@ -934,6 +1019,7 @@ __all__ = [
     "ScrollableTextWindow",
     "HyperlinkTextWindow",
     "ActionButton",
+    "SelectableRichLog",
     "RowClickTable",
     "ContextMenu",
     "LoadingBar",

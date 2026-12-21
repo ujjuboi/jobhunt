@@ -5,10 +5,12 @@ import sys
 import threading
 import time
 
+from textual.geometry import Offset
+from textual.selection import Selection
 from textual.widgets import RichLog
 
 from jobhunt.app import JobHuntApp
-from jobhunt.app.components import LEVEL_STYLES, LogPanel
+from jobhunt.app.components import LEVEL_STYLES, LogPanel, SelectableRichLog
 from jobhunt.logging import (
     TUILogHandler,
     get_tui_handler,
@@ -349,3 +351,129 @@ def test_reading_position_is_shared_across_screen_switches():
             )
 
     asyncio.run(run())
+
+
+# ---------------------------------------------------------------------------
+# Copying log text
+# ---------------------------------------------------------------------------
+
+def test_selecting_log_text_and_copying_reaches_clipboard():
+    """A mouse selection in the log panel is copied with Ctrl+C."""
+
+    async def run():
+        app = JobHuntApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await asyncio.sleep(0.1)
+            logger = logging.getLogger("jobhunt.test.copy")
+            logger.info("copy-alpha-marker")
+            logger.warning("copy-beta-marker")
+
+            log_lines = app.screen.query_one("#log_lines", SelectableRichLog)
+            assert await _wait_until(
+                lambda: any("copy-beta-marker" in line.text for line in log_lines.lines)
+            )
+            alpha_index = next(
+                index
+                for index, line in enumerate(log_lines.lines)
+                if "copy-alpha-marker" in line.text
+            )
+            beta_index = next(
+                index
+                for index, line in enumerate(log_lines.lines)
+                if "copy-beta-marker" in line.text
+            )
+            scroll_y = log_lines.scroll_offset.y
+            start_y = alpha_index - scroll_y
+            end_y = beta_index - scroll_y
+            start_x = log_lines.lines[alpha_index].text.index("copy-alpha-marker")
+            end_x = log_lines.lines[beta_index].text.index("copy-beta-marker") + len(
+                "copy-beta-marker"
+            )
+            app.screen.selections = {
+                log_lines: Selection(Offset(start_x, start_y), Offset(end_x, end_y))
+            }
+
+            await pilot.press("ctrl+c")
+
+            assert app.is_running
+            assert "copy-alpha-marker" in app.clipboard
+            assert "copy-beta-marker" in app.clipboard
+
+    asyncio.run(run())
+
+
+def test_selected_log_line_is_visually_highlighted():
+    """The selected span is drawn with the screen selection style."""
+
+    async def run():
+        app = JobHuntApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await asyncio.sleep(0.1)
+            logging.getLogger("jobhunt.test.highlight").info("highlight-marker")
+            log_lines = app.screen.query_one("#log_lines", SelectableRichLog)
+            assert await _wait_until(
+                lambda: any("highlight-marker" in line.text for line in log_lines.lines)
+            )
+            line_index = next(
+                index
+                for index, line in enumerate(log_lines.lines)
+                if "highlight-marker" in line.text
+            )
+            y = line_index - log_lines.scroll_offset.y
+            plain = log_lines.render_line(y)
+
+            start_x = log_lines.lines[line_index].text.index("highlight-marker")
+            app.screen.selections = {
+                log_lines: Selection(
+                    Offset(start_x, y),
+                    Offset(start_x + len("highlight-marker"), y),
+                )
+            }
+            await pilot.pause()
+            highlighted = log_lines.render_line(y)
+            assert highlighted != plain
+
+    asyncio.run(run())
+
+
+def test_log_selection_maps_scrolled_viewport_to_content():
+    """Selections are viewport offsets and resolve against scrolled lines."""
+
+    async def run():
+        app = JobHuntApp()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await asyncio.sleep(0.1)
+            logger = logging.getLogger("jobhunt.test.scrolled.copy")
+            for index in range(60):
+                logger.info("scrolled-line-%03d", index)
+            log_lines = app.screen.query_one("#log_lines", SelectableRichLog)
+            assert await _wait_until(lambda: log_lines.max_scroll_y > 0)
+            log_lines.scroll_to(y=5, animate=False)
+            assert await _wait_until(
+                lambda: log_lines.scroll_offset.y == 5 and not app.log_follow_tail
+            )
+
+            text, ending = log_lines.get_selection(
+                Selection(Offset(0, 0), Offset(200, 0))
+            )
+            assert text.strip() == log_lines.lines[5].text.strip()
+            assert ending == "\n"
+
+    asyncio.run(run())
+
+
+def test_pbcopy_fallback_pipes_text_to_clipboard(monkeypatch):
+    """macOS copies go through pbcopy because Terminal ignores OSC 52."""
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr("jobhunt.app.subprocess.run", fake_run)
+
+    JobHuntApp._copy_with_pbcopy("copied log text")
+
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    assert args == ["pbcopy"]
+    assert kwargs["input"] == b"copied log text"

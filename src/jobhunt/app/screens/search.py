@@ -17,7 +17,6 @@ from textual.widgets import Button, Input, Static
 from ...config.user_config import (
     KEYWORD_SOURCES,
     get_user_config,
-    keyword_search_available,
 )
 from ...db import JobHuntDB
 from ...models import Job
@@ -63,8 +62,11 @@ class SearchScreen(BaseScreen):
     def on_mount(self) -> None:
         """Auto-browse the configured sources when the screen mounts."""
         self._apply_default_filters()
-        if not keyword_search_available():
-            self._set_status("Search requires Indeed or LinkedIn — enable one in Settings.")
+        config = get_user_config()
+        if not config.sources.enabled:
+            self._set_status(
+                "No sources enabled — enable at least one in Settings."
+            )
             return
 
         self._set_status("Searching configured sources…")

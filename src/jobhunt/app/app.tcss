@@ -90,6 +90,19 @@
     overflow-y: auto;
 }
 
+/* The favourites job picker is hidden until "Generate" needs a job; when
+   shown it stacks its label, selector, and confirm button above the
+   preview without eating the page's vertical space. */
+#favourite_job_picker {
+    height: auto;
+    margin-top: 1;
+}
+
+#favourite_job_picker > Select {
+    width: 1fr;
+    margin-bottom: 1;
+}
+
 /* Keep each page's action buttons aligned on a single row.
    The row is height-expanding by default in Textual, so it must be
    collapsed to auto to avoid eating the page's vertical space. */

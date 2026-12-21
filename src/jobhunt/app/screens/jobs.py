@@ -4,7 +4,8 @@ Jobs screen for the JobHunt TUI.
 Lists saved jobs in a paginated data table with a text filter, reloads on
 mount/resume/refresh, and opens a context menu on the clicked row with the
 actions that apply to a single job: show its details, discuss it with the
-agent, or open its application page in the browser.
+agent, mark it as a favourite for resume tailoring, or open its application
+page in the browser.
 """
 import asyncio
 import logging
@@ -103,6 +104,7 @@ class JobsScreen(BaseScreen):
                 Static("", id="job_menu_title", classes="context-menu--title"),
                 ActionButton("View Details", id="view_details_btn"),
                 ActionButton("Chat About This Job", id="chat_job_btn"),
+                ActionButton("Add to Favourites", id="favourite_btn"),
                 ActionButton("Apply", id="apply_btn"),
                 id="job_context_menu",
             ),
@@ -172,6 +174,8 @@ class JobsScreen(BaseScreen):
             self._show_job_details()
         elif event.button.id == "chat_job_btn":
             self._chat_about_job()
+        elif event.button.id == "favourite_btn":
+            self._toggle_favourite()
         elif event.button.id == "apply_btn":
             self._apply_to_job()
 
@@ -239,8 +243,61 @@ class JobsScreen(BaseScreen):
             self._set_status(f"Selected job ID: {job_id}")
             return
         self._selected_job = job_entry
+        self._update_favourite_menu_label(job_id)
         menu = self.query_one("#job_context_menu", ContextMenu)
         menu.open_at(x, y, job_entry.title)
+
+    def _update_favourite_menu_label(self, job_id: str) -> None:
+        """Label the context-menu favourites button with the current state.
+
+        Args:
+            job_id: The id of the job the menu belongs to.
+        """
+        button = self.query_one("#favourite_btn", ActionButton)
+        favourite = (
+            self.database.is_favourite(job_id) if self.database is not None else False
+        )
+        button.label = (
+            "Remove from Favourites" if favourite else "Add to Favourites"
+        )
+
+    def _toggle_favourite(self) -> None:
+        """Mark/unmark the selected job as a favourite.
+
+        The menu closes (like the other row actions), the ★ mark on the
+        row is updated in place so the change is visible without a reload,
+        and the status line confirms the new state.
+        """
+        job_entry = self._selected_job
+        if job_entry is None or self.database is None:
+            return
+        was_favourite = self.database.is_favourite(job_entry.id)
+        if not self.database.set_favourite(job_entry.id, not was_favourite):
+            self._set_status(
+                f"Could not update favourites for '{job_entry.title}'."
+            )
+            return
+        self._close_job_menu()
+        self._update_row_favourite_mark(job_entry, not was_favourite)
+        if was_favourite:
+            self._set_status(f"✓ Removed '{job_entry.title}' from favourites")
+        else:
+            self._set_status(f"✓ Added '{job_entry.title}' to favourites")
+
+    def _update_row_favourite_mark(self, job_entry: Job, favourite: bool) -> None:
+        """Add or remove the ★ mark on a job's table row, when visible.
+
+        Args:
+            job_entry: The job whose row should be updated.
+            favourite: ``True`` to add the ★ prefix to the title, ``False``
+                to remove it.
+        """
+        data_table = self.query_one("#jobs_table", RowClickTable)
+        if job_entry.id not in data_table.rows:
+            return
+        title = f"★ {job_entry.title}" if favourite else job_entry.title
+        title = title[:30] + "..." if len(title) > 30 else title
+        data_table.update_cell(job_entry.id, "title", title)
 
     def _close_job_menu(self) -> None:
         """Hide the row context menu."""
@@ -398,13 +455,15 @@ class JobsScreen(BaseScreen):
             loading_message="Loading saved jobs…",
         )
 
-    def _fetch_page(self) -> Tuple[List, int]:
+    def _fetch_page(self) -> Tuple[List, int, set]:
         """Fetch one page of jobs plus the matching total count.
 
         Runs off the event loop.
 
         Returns:
-            A ``(jobs, total)`` pair for the current page and filter.
+            A ``(jobs, total, favourite_ids)`` tuple for the current page
+            and filter; ``favourite_ids`` holds the ids of the favourited
+            jobs used to mark their rows.
         """
         if self.database is None:
             raise RuntimeError("No database available")
@@ -414,13 +473,16 @@ class JobsScreen(BaseScreen):
             search=self._filter_text or None,
         )
         total = self.database.count_jobs(search=self._filter_text or None)
-        return jobs, total
+        favourite_ids = set(self.database.get_favourited_job_ids())
+        return jobs, total, favourite_ids
 
     async def _async_load_jobs(self) -> None:
         """Run the job load off the event loop and re-render the table."""
         try:
-            jobs, total = await asyncio.to_thread(self._fetch_page)
-            self.call_after_refresh(self._update_jobs_table, jobs, total)
+            jobs, total, favourite_ids = await asyncio.to_thread(self._fetch_page)
+            self.call_after_refresh(
+                self._update_jobs_table, jobs, total, favourite_ids
+            )
         except Exception as error:
             self.call_after_refresh(self._show_jobs_error, f"Error loading jobs: {error}")
 
@@ -435,12 +497,14 @@ class JobsScreen(BaseScreen):
         data_table.add_column("Error", key="error", width=40)
         data_table.add_row(message)
 
-    def _update_jobs_table(self, jobs, total: int) -> None:
+    def _update_jobs_table(self, jobs, total: int, favourite_ids: set) -> None:
         """Update the jobs table with the current page of data.
 
         Args:
             jobs: The job objects to render (one page, already sliced).
             total: The number of jobs matching the current filter.
+            favourite_ids: The ids of the favourited jobs; their rows get
+                a ★ prefix so the mark is visible without opening a menu.
         """
         # Clamp the page in case a filter change shrank the result set.
         total_pages = max(1, math.ceil(total / PAGE_SIZE))
@@ -469,9 +533,12 @@ class JobsScreen(BaseScreen):
 
         # Add rows from the current page (row key = full job id for selection)
         for job_entry in jobs:
+            title = job_entry.title
+            if job_entry.id in favourite_ids:
+                title = f"★ {title}"
             data_table.add_row(
                 job_entry.id[:10] + "..." if len(job_entry.id) > 10 else job_entry.id,
-                job_entry.title[:30] + "..." if len(job_entry.title) > 30 else job_entry.title,
+                title[:30] + "..." if len(title) > 30 else title,
                 job_entry.company[:20] + "..." if len(job_entry.company) > 20 else job_entry.company,
                 job_entry.location or "N/A",
                 job_entry.posted_date.strftime("%Y-%m-%d") if job_entry.posted_date else "N/A",
