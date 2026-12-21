@@ -1,8 +1,16 @@
 # JobHunt — Local AI Job Search Harness
 
-A focused TUI app tuned for job hunting, running entirely against your local oMLX server.
+<div align="center">
+ 
+**v1 launching on Republic Day** 
+
+![2027-01-26](https://awesometime.vercel.app/api?type=countdown&date=2027-01-26&style=badge&theme=github-dark&font=jetbrains)
+
+` A focused TUI app tuned for job hunting, running entirely against your local oMLX server.` 
 
 <img width="720" height="397" alt="jobHuntDemo" src="https://github.com/user-attachments/assets/b5ff9982-8661-40e8-ab28-6371d32fc945" />
+
+</div>
 
 ## Features
 
